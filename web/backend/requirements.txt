@@ -1,0 +1,10 @@
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+pydantic-settings==2.*
+sqlalchemy[asyncio]==2.0.*
+asyncpg==0.30.*
+alembic==1.14.*
+aiomqtt==2.*
+passlib[argon2]==1.7.*
+python-jose[cryptography]==3.3.*
+python-multipart==0.0.*

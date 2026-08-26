@@ -1,0 +1,111 @@
+# Arquitetura do sistema de trancas (VPS).
+#   Traefik  -> proxy reverso + TLS (Let's Encrypt) para web e MQTT
+#   EMQX     -> broker MQTT (dispositivos)
+#   Postgres -> estado, usuarios, auditoria
+#   backend  -> FastAPI (REST + WebSocket + ponte MQTT)
+#   frontend -> SPA (React/Vite) servida por nginx
+#
+# Copie .env.example para .env e preencha os segredos antes de subir.
+
+services:
+  traefik:
+    image: traefik:v3.1
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.mqtts.address=:8883
+      # redireciona http->https
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      # Let's Encrypt (TLS-ALPN)
+      - --certificatesresolvers.le.acme.tlschallenge=true
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8883:8883"   # MQTT sobre TLS (dispositivos)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_acme:/letsencrypt
+    networks: [edge]
+
+  emqx:
+    image: emqx/emqx:5.8
+    restart: unless-stopped
+    environment:
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD}
+    volumes:
+      - emqx_data:/opt/emqx/data
+    networks: [edge, internal]
+    labels:
+      - traefik.enable=true
+      # roteia o MQTT (TCP) pela entrada mqtts, com TLS terminado no Traefik
+      - traefik.tcp.routers.mqtt.entrypoints=mqtts
+      - traefik.tcp.routers.mqtt.rule=HostSNI(`broker.${DOMAIN}`)
+      - traefik.tcp.routers.mqtt.tls=true
+      - traefik.tcp.routers.mqtt.tls.certresolver=le
+      - traefik.tcp.services.mqtt.loadbalancer.server.port=1883
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [internal]
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MQTT_HOST: emqx
+      MQTT_PORT: "1883"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      emqx:
+        condition: service_started
+    networks: [internal, edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.api.rule=Host(`api.${DOMAIN}`)
+      - traefik.http.routers.api.entrypoints=websecure
+      - traefik.http.routers.api.tls.certresolver=le
+      - traefik.http.services.api.loadbalancer.server.port=8000
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: https://api.${DOMAIN}
+    restart: unless-stopped
+    networks: [edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.app.rule=Host(`app.${DOMAIN}`)
+      - traefik.http.routers.app.entrypoints=websecure
+      - traefik.http.routers.app.tls.certresolver=le
+      - traefik.http.services.app.loadbalancer.server.port=80
+
+volumes:
+  traefik_acme:
+  emqx_data:
+  pg_data:
+
+networks:
+  edge:       # exposto ao Traefik
+  internal:   # rede interna (db/broker/backend)

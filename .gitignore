@@ -1,0 +1,13 @@
+# --- firmware (ESP-IDF) ---
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+*.pyc
+
+# --- web ---
+.env
+**/node_modules/
+**/dist/
+**/__pycache__/

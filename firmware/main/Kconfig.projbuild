@@ -1,0 +1,14 @@
+menu "Tranca FR10"
+
+config TRANCA_CONSOLE_ENABLED
+    bool "Habilitar console de comandos (REPL) no monitor"
+    default y
+    help
+      Quando habilitado, o firmware sobe um REPL pelo USB Serial JTAG expondo
+      todos os comandos da tranca (abrir, trancar, cadastro, etc.) no monitor.
+
+      Desabilite em builds de producao: sem o console, ninguem com acesso a
+      porta USB consegue abrir ou reconfigurar a fechadura pelo terminal. O
+      controle pelo botao fisico e pela API em codigo continua funcionando.
+
+endmenu

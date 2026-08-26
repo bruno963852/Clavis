@@ -1,0 +1,403 @@
+/*
+ * lock_api.c - gerencia de comandos da fechadura (API publica de tranca.h).
+ *
+ * Este arquivo NAO toca GPIO: ele traduz a API publica em SEQUENCIAS do manual
+ * da FR10 (op_*) e as executa na task "tranca", dona unica do teclado.
+ *
+ *   chamador (console/botao/MQTT)          task "tranca"
+ *   ------------------------------         -------------------------------
+ *   tranca_abrir("1234")                   xQueueReceive(...)
+ *     -> enfileira {OP_ABRIR,"1234"}  -->    executa op_abrir("1234")
+ *     -> bloqueia no semaforo 'done'  <--    devolve resultado + give
+ *
+ * Primitivas de hardware: lock_keyboard_controller.h (teclado/tamper/botao de
+ * cadastro) e lock_sensor.h (sensor de lingueta / confirmacao).
+ */
+
+#include "tranca.h"
+#include "lock_keyboard_controller.h"
+#include "lock_sensor.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <assert.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/queue.h"
+#include "esp_random.h"
+
+/* --- Tempos das sequencias --- */
+#define STEP_GAP_MS          100   /* intervalo entre passos logicos      */
+/* Holds com folga LARGA sobre o nominal: a tranca so comeca a contar quando a
+ * varredura+debounce dela detecta a tecla (e pode ignorar teclas durante o bipe
+ * do passo anterior). Com margem de 200 ms (ex.: 5200) o hold efetivo ficava
+ * abaixo do limiar e a acao nao disparava. Segurar alem do limiar e inofensivo. */
+#define HOLD_CFG_3S_MS       4500  /* "segurar CFG por 3 s"               */
+#define HOLD_CFG_5S_MS       7000  /* "segurar CFG por 5 s"               */
+#define MENU_SETTLE_MS       400   /* apos escolher opcao de menu, antes do hold */
+#define CONFIRM_TIMEOUT_MS   4000  /* espera pela mudanca do sensor       */
+#define EXCLUSAO_BEEPS_MS    2500  /* sequencia de bipes que confirma a exclusao */
+#define CMD_ENQUEUE_WAIT_MS  300   /* espera por vaga na fila de comandos */
+
+#define TRANCA_TASK_PRIO     10
+
+/* Senha do administrador usada nos fluxos de cadastro/exclusao.
+ * TODO: mover para NVS (nunca deixar em codigo em producao). */
+static char g_senha_admin[13] = "1234";
+
+/* --- Fila de comandos + task dona do teclado --- */
+
+typedef enum {
+    OP_ABRIR, OP_ABRIR_SIL, OP_ABRIR_ANTI, OP_TRANCAR,
+    OP_TRAVAUTO, OP_VOLUME,
+    OP_SET_ADMIN, OP_CAD_USUARIO, OP_CAD_VISITANTE,
+    OP_APAGAR_USUARIO, OP_APAGAR_VISITANTE,
+    OP_APAGAR_USUARIOS, OP_APAGAR_VISITANTES,
+} tranca_op_t;
+
+typedef struct {
+    tranca_op_t       op;
+    char              senha[13];   /* senha da operacao (quando se aplica) */
+    int               arg;         /* posicao / passos / ativar            */
+    bool             *ok;          /* resultado, escrito pela task         */
+    SemaphoreHandle_t done;        /* sinaliza o chamador                  */
+} tranca_cmd_t;
+
+static QueueHandle_t s_cmd_queue;
+static TaskHandle_t  s_tranca_task;
+
+static void step_delay(void) { vTaskDelay(pdMS_TO_TICKS(STEP_GAP_MS)); }
+
+/* ===================================================================== */
+/*  Sequencias do manual (rodam APENAS na task "tranca")                  */
+/* ===================================================================== */
+
+static bool op_abrir(const char *senha)
+{
+    printf("\n=== ABRIR (senha) ===\n");
+    kbd_acordar();
+    kbd_digitar(senha);
+    kbd_press_ok();
+    kbd_dormir();
+    bool ok = sensor_aguardar_estado(false, CONFIRM_TIMEOUT_MS);
+    printf("=== abrir %s (sensor: %s) ===\n",
+           ok ? "CONFIRMADO" : "FALHOU",
+           tranca_esta_trancada() ? "trancada" : "destrancada");
+    return ok;
+}
+
+static bool op_abrir_silenciosa(const char *senha)
+{
+    printf("\n=== ABRIR (silenciosa) ===\n");
+    kbd_acordar();
+    kbd_press_cfg();
+    kbd_digitar(senha);
+    kbd_press_ok();
+    kbd_dormir();
+    bool ok = sensor_aguardar_estado(false, CONFIRM_TIMEOUT_MS);
+    printf("=== abrir silenciosa %s ===\n", ok ? "CONFIRMADO" : "FALHOU");
+    return ok;
+}
+
+static bool op_abrir_antifurto(const char *senha)
+{
+    char pad[6];
+    int n = 2 + (esp_random() % 3);                  /* 2..4 digitos de "lixo" */
+    if ((int)strlen(senha) + n > 21) n = 21 - (int)strlen(senha);
+    for (int i = 0; i < n; i++) pad[i] = '0' + (esp_random() % 10);
+    pad[n] = 0;
+
+    printf("\n=== ABRIR (antifurto, prefixo aleatorio '%s') ===\n", pad);
+    kbd_acordar();
+    kbd_digitar(pad);
+    kbd_digitar(senha);
+    kbd_press_ok();
+    kbd_dormir();
+    bool ok = sensor_aguardar_estado(false, CONFIRM_TIMEOUT_MS);
+    printf("=== abrir antifurto %s ===\n", ok ? "CONFIRMADO" : "FALHOU");
+    return ok;
+}
+
+static bool op_trancar(void)
+{
+    printf("\n=== TRANCAR ===\n");
+    kbd_acordar();
+    kbd_press_cfg();
+    kbd_dormir();
+    bool ok = sensor_aguardar_estado(true, CONFIRM_TIMEOUT_MS);
+    printf("=== trancar %s (sensor: %s) ===\n",
+           ok ? "CONFIRMADO" : "FALHOU",
+           tranca_esta_trancada() ? "trancada" : "destrancada");
+    return ok;
+}
+
+/* --- Configuracao via teclado (senha + segurar CFG 3s) ---------------- */
+
+/* Prefixo comum das funcoes de configuracao: acorda -> senha -> segura CFG 3s. */
+static void cfg_prefixo(const char *senha)
+{
+    kbd_acordar();
+    kbd_digitar(senha);
+    kbd_hold_cfg(HOLD_CFG_3S_MS);
+}
+
+static bool op_travamento_auto(bool ativar, const char *senha)
+{
+    printf("\n=== TRAVAMENTO AUTOMATICO: %s ===\n", ativar ? "ATIVAR" : "DESATIVAR");
+    cfg_prefixo(senha);
+    kbd_press_ok();
+    kbd_digitar(ativar ? "4" : "7");
+    kbd_dormir();
+    printf("=== travamento automatico concluido ===\n");
+    return true;
+}
+
+static bool op_volume(int passos)
+{
+    printf("\n=== VOLUME: %+d passo(s) ===\n", passos);
+    cfg_prefixo(g_senha_admin);
+    const char *tecla = (passos >= 0) ? "3" : "6";
+    int n = passos >= 0 ? passos : -passos;
+    for (int i = 0; i < n; i++) kbd_digitar(tecla);
+    kbd_press_ok();
+    kbd_dormir();
+    printf("=== volume concluido ===\n");
+    return true;
+}
+
+/* --- Cadastro de senhas (usa o botao de cadastro IO22; PORTA ABERTA) --- */
+
+/* Prefixo comum: acorda o teclado -> entra no modo cadastro -> senha admin -> OK.
+ * O tamper (IO23) precisa estar levantado ANTES das teclas da matriz: o botao de
+ * cadastro nao e tecla da matriz e funciona com o teclado dormindo, mas as
+ * teclas digitadas em seguida seriam ignoradas. */
+static void cadastro_prefixo(void)
+{
+    kbd_acordar();
+    kbd_toggle_cadastro("entrar");
+    kbd_digitar(g_senha_admin);
+    kbd_press_ok();
+    step_delay();
+}
+
+/* Sufixo comum: finaliza o cadastro com OK (passo 7 do manual - "pressione ✓
+ * para finalizar"). O OK grava a senha E sai do modo cadastro de forma
+ * deterministica. Evita o botao como saida: ele e um toggle e tambem expira por
+ * timeout, o que dessincroniza a paridade e ora cancela o cadastro, ora deixa a
+ * tranca presa no modo. */
+static void cadastro_sufixo(void)
+{
+    kbd_press_ok();
+    kbd_dormir();
+}
+
+static bool op_set_admin(const char *nova)
+{
+    printf("\n=== CADASTRO: alterar senha do ADMIN ===\n");
+    cadastro_prefixo();
+    kbd_digitar("0");
+    kbd_digitar(nova); kbd_press_ok();
+    kbd_digitar(nova); kbd_press_ok();
+    cadastro_sufixo();
+    tranca_set_senha_admin(nova);
+    printf("=== senha de admin alterada ===\n");
+    return true;
+}
+
+static bool op_cadastrar_usuario(const char *nova)
+{
+    printf("\n=== CADASTRO: senha de USUARIO ===\n");
+    cadastro_prefixo();
+    kbd_digitar("1");   /* manual: cadastrar usuario = 1 (o 3 e so na EXCLUSAO) */
+    kbd_digitar(nova); kbd_press_ok();
+    kbd_digitar(nova); kbd_press_ok();
+    cadastro_sufixo();
+    printf("=== usuario cadastrado ===\n");
+    return true;
+}
+
+static bool op_cadastrar_visitante(const char *nova)
+{
+    printf("\n=== CADASTRO: senha de VISITANTE ===\n");
+    cadastro_prefixo();
+    kbd_digitar("4");
+    kbd_digitar(nova); kbd_press_ok();
+    kbd_digitar(nova); kbd_press_ok();
+    cadastro_sufixo();
+    printf("=== visitante cadastrado ===\n");
+    return true;
+}
+
+/* --- Exclusao de senhas (usa o botao de cadastro IO22; PORTA ABERTA) --- */
+
+/* Sufixo das EXCLUSOES: ao contrario do cadastro, a exclusao NAO tem ✓ final
+ * (fluxogramas "apagar senhas" do manual): a individual termina no ✓ UNICO de
+ * confirmacao (passo 6) e a em grupo termina no proprio hold de 5 s. So
+ * esperamos a sequencia de bipes de confirmacao e dormimos o teclado - um OK
+ * extra 100 ms apos o hold caia em cima dos bipes e a exclusao nao efetivava. */
+static void exclusao_sufixo(void)
+{
+    vTaskDelay(pdMS_TO_TICKS(EXCLUSAO_BEEPS_MS));
+    kbd_dormir();
+}
+
+static bool op_apagar_usuario(int posicao)
+{
+    printf("\n=== EXCLUSAO: usuario posicao %d ===\n", posicao);
+    cadastro_prefixo();
+    kbd_digitar("3");
+    char p[2] = { (char)('0' + posicao), 0 };
+    kbd_digitar(p);
+    kbd_press_ok();          /* passo 6: confirma a exclusao com ✓ (unico) */
+    exclusao_sufixo();
+    printf("=== usuario apagado ===\n");
+    return true;
+}
+
+static bool op_apagar_visitante(int posicao)
+{
+    printf("\n=== EXCLUSAO: visitante posicao %d ===\n", posicao);
+    cadastro_prefixo();
+    kbd_digitar("6");
+    char p[2] = { (char)('0' + posicao), 0 };
+    kbd_digitar(p);
+    kbd_press_ok();          /* passo 6: confirma a exclusao com ✓ (unico) */
+    exclusao_sufixo();
+    printf("=== visitante apagado ===\n");
+    return true;
+}
+
+static bool op_apagar_usuarios_todos(void)
+{
+    printf("\n=== EXCLUSAO: TODOS os usuarios ===\n");
+    cadastro_prefixo();
+    kbd_digitar("3");
+    vTaskDelay(pdMS_TO_TICKS(MENU_SETTLE_MS));  /* deixa o bipe do menu passar */
+    kbd_hold_cfg(HOLD_CFG_5S_MS);   /* o hold JA e o ultimo passo */
+    exclusao_sufixo();
+    printf("=== usuarios apagados ===\n");
+    return true;
+}
+
+static bool op_apagar_visitantes_todos(void)
+{
+    printf("\n=== EXCLUSAO: TODOS os visitantes ===\n");
+    cadastro_prefixo();
+    kbd_digitar("6");
+    vTaskDelay(pdMS_TO_TICKS(MENU_SETTLE_MS));  /* deixa o bipe do menu passar */
+    kbd_hold_cfg(HOLD_CFG_5S_MS);   /* o hold JA e o ultimo passo */
+    exclusao_sufixo();
+    printf("=== visitantes apagados ===\n");
+    return true;
+}
+
+/* ===================================================================== */
+/*  Task "tranca" - dona do teclado, consome a fila de comandos           */
+/* ===================================================================== */
+
+static bool executar(const tranca_cmd_t *c)
+{
+    switch (c->op) {
+    case OP_ABRIR:              return op_abrir(c->senha);
+    case OP_ABRIR_SIL:          return op_abrir_silenciosa(c->senha);
+    case OP_ABRIR_ANTI:         return op_abrir_antifurto(c->senha);
+    case OP_TRANCAR:            return op_trancar();
+    case OP_TRAVAUTO:           return op_travamento_auto(c->arg != 0, c->senha);
+    case OP_VOLUME:             return op_volume(c->arg);
+    case OP_SET_ADMIN:          return op_set_admin(c->senha);
+    case OP_CAD_USUARIO:        return op_cadastrar_usuario(c->senha);
+    case OP_CAD_VISITANTE:      return op_cadastrar_visitante(c->senha);
+    case OP_APAGAR_USUARIO:     return op_apagar_usuario(c->arg);
+    case OP_APAGAR_VISITANTE:   return op_apagar_visitante(c->arg);
+    case OP_APAGAR_USUARIOS:    return op_apagar_usuarios_todos();
+    case OP_APAGAR_VISITANTES:  return op_apagar_visitantes_todos();
+    }
+    return false;
+}
+
+static void tranca_task(void *arg)
+{
+    tranca_cmd_t cmd;
+    for (;;) {
+        xQueueReceive(s_cmd_queue, &cmd, portMAX_DELAY);
+        bool ok = executar(&cmd);
+        if (cmd.ok)   *cmd.ok = ok;
+        if (cmd.done) xSemaphoreGive(cmd.done);
+    }
+}
+
+/* Enfileira um comando e bloqueia ate a task "tranca" concluir.
+ * Retorna false se a fila estiver cheia (tranca ocupada) ou se a operacao
+ * nao confirmar. Pode ser chamado de qualquer task (console, botao, MQTT). */
+static bool enviar_e_esperar(tranca_op_t op, const char *senha, int arg)
+{
+    if (s_cmd_queue == NULL) return false;   /* tranca_init nao chamado */
+
+    bool ok = false;
+    tranca_cmd_t cmd = { .op = op, .arg = arg, .ok = &ok };
+    if (senha) {
+        strncpy(cmd.senha, senha, sizeof(cmd.senha) - 1);
+        cmd.senha[sizeof(cmd.senha) - 1] = 0;
+    }
+    cmd.done = xSemaphoreCreateBinary();
+    if (cmd.done == NULL) return false;
+
+    if (xQueueSend(s_cmd_queue, &cmd, pdMS_TO_TICKS(CMD_ENQUEUE_WAIT_MS)) != pdTRUE) {
+        printf("[tranca] ocupada - operacao ignorada\n");
+        vSemaphoreDelete(cmd.done);
+        return false;
+    }
+    xSemaphoreTake(cmd.done, portMAX_DELAY);
+    vSemaphoreDelete(cmd.done);
+    return ok;
+}
+
+/* ===================================================================== */
+/*  API publica (wrappers finos sobre a fila)                             */
+/* ===================================================================== */
+
+void tranca_set_senha_admin(const char *senha)
+{
+    strncpy(g_senha_admin, senha, sizeof(g_senha_admin) - 1);
+    g_senha_admin[sizeof(g_senha_admin) - 1] = 0;
+}
+
+bool tranca_abrir(const char *senha)            { return enviar_e_esperar(OP_ABRIR,      senha, 0); }
+bool tranca_abrir_silenciosa(const char *senha) { return enviar_e_esperar(OP_ABRIR_SIL,  senha, 0); }
+bool tranca_abrir_antifurto(const char *senha)  { return enviar_e_esperar(OP_ABRIR_ANTI, senha, 0); }
+bool tranca_trancar(void)                       { return enviar_e_esperar(OP_TRANCAR,    NULL,  0); }
+
+void tranca_travamento_auto(bool ativar, const char *senha)
+{
+    enviar_e_esperar(OP_TRAVAUTO, senha, ativar ? 1 : 0);
+}
+
+void tranca_volume(int passos)            { enviar_e_esperar(OP_VOLUME, NULL, passos); }
+void tranca_set_admin(const char *nova)   { enviar_e_esperar(OP_SET_ADMIN, nova, 0); }
+void tranca_cadastrar_usuario(const char *nova)   { enviar_e_esperar(OP_CAD_USUARIO,   nova, 0); }
+void tranca_cadastrar_visitante(const char *nova) { enviar_e_esperar(OP_CAD_VISITANTE, nova, 0); }
+void tranca_apagar_usuario(int posicao)      { enviar_e_esperar(OP_APAGAR_USUARIO,   NULL, posicao); }
+void tranca_apagar_visitante(int posicao)    { enviar_e_esperar(OP_APAGAR_VISITANTE, NULL, posicao); }
+void tranca_apagar_usuarios_todos(void)      { enviar_e_esperar(OP_APAGAR_USUARIOS,   NULL, 0); }
+void tranca_apagar_visitantes_todos(void)    { enviar_e_esperar(OP_APAGAR_VISITANTES, NULL, 0); }
+
+/* ===================================================================== */
+/*  Inicializacao                                                         */
+/* ===================================================================== */
+
+void tranca_init(void)
+{
+    kbd_init();      /* matriz + tamper + botao de cadastro + servico de ISR */
+    sensor_init();   /* sensor de lingueta + task "sensor"                   */
+
+    if (s_cmd_queue == NULL) {
+        s_cmd_queue = xQueueCreate(1, sizeof(tranca_cmd_t));
+        assert(s_cmd_queue != NULL);
+    }
+    if (s_tranca_task == NULL) {
+        BaseType_t r = xTaskCreate(tranca_task, "tranca", 4096, NULL,
+                                   TRANCA_TASK_PRIO, &s_tranca_task);
+        assert(r == pdPASS);
+    }
+}

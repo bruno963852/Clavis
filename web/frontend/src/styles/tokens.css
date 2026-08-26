@@ -1,0 +1,124 @@
+/*
+ * Clavis — design tokens (dark-first "sala de controle", acento índigo).
+ * Fonte da verdade dos tokens. Tema padrão = escuro (:root); tema claro via
+ * [data-theme="light"]. Espelhado no guia em docs/DESIGN_SYSTEM.md.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Superfícies / neutros (escuro) */
+  --clv-bg: #0b0e14;
+  --clv-surface-1: #12161f;
+  --clv-surface-2: #1a1f2b;
+  --clv-surface-3: #232a38;
+  --clv-border: #2a3242;
+  --clv-border-strong: #3a4456;
+
+  /* Texto */
+  --clv-text: #e6e9ef;
+  --clv-text-muted: #9aa4b2;
+  --clv-text-subtle: #6b7686;
+
+  /* Acento (índigo — marca, ações, foco) */
+  --clv-accent: #6366f1;
+  --clv-accent-hover: #818cf8;
+  --clv-accent-press: #4f52d6;
+  --clv-accent-fg: #ffffff;
+  --clv-accent-subtle: rgba(99, 102, 241, 0.16);
+  --clv-ring: rgba(129, 140, 248, 0.55);
+
+  /* Status (semântico) */
+  --clv-ok: #34d399;                       /* trancada / seguro */
+  --clv-ok-subtle: rgba(52, 211, 153, 0.14);
+  --clv-warn: #fbbf24;                      /* destrancada / atenção */
+  --clv-warn-subtle: rgba(251, 191, 36, 0.14);
+  --clv-danger: #fb7185;                    /* alarme / erro */
+  --clv-danger-subtle: rgba(251, 113, 133, 0.14);
+  --clv-offline: #64748b;                   /* offline / desconhecido */
+  --clv-offline-subtle: rgba(100, 116, 139, 0.16);
+
+  /* Tipografia */
+  --clv-font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --clv-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --clv-text-xs: 0.75rem;    /* 12 */
+  --clv-text-sm: 0.8125rem;  /* 13 */
+  --clv-text-md: 0.9375rem;  /* 15 — corpo */
+  --clv-text-lg: 1.125rem;   /* 18 */
+  --clv-text-xl: 1.375rem;   /* 22 */
+  --clv-text-2xl: 1.75rem;   /* 28 */
+  --clv-leading: 1.5;
+  --clv-weight-regular: 400;
+  --clv-weight-medium: 500;
+  --clv-weight-semibold: 600;
+  --clv-weight-bold: 700;
+
+  /* Espaçamento (base 4) */
+  --clv-space-1: 4px;
+  --clv-space-2: 8px;
+  --clv-space-3: 12px;
+  --clv-space-4: 16px;
+  --clv-space-5: 20px;
+  --clv-space-6: 24px;
+  --clv-space-8: 32px;
+  --clv-space-10: 40px;
+  --clv-space-12: 48px;
+  --clv-space-16: 64px;
+
+  /* Raio */
+  --clv-radius-sm: 6px;
+  --clv-radius-md: 10px;
+  --clv-radius-lg: 14px;
+  --clv-radius-xl: 20px;
+  --clv-radius-full: 999px;
+
+  /* Elevação */
+  --clv-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --clv-shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --clv-shadow-3: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --clv-glow-accent: 0 0 0 1px var(--clv-accent), 0 0 24px rgba(99, 102, 241, 0.35);
+
+  /* Movimento */
+  --clv-dur-fast: 120ms;
+  --clv-dur-base: 180ms;
+  --clv-dur-slow: 240ms;
+  --clv-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Tema claro (override) */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --clv-bg: #f6f7f9;
+  --clv-surface-1: #ffffff;
+  --clv-surface-2: #ffffff;
+  --clv-surface-3: #f0f2f5;
+  --clv-border: #e2e6ec;
+  --clv-border-strong: #cbd2dc;
+  --clv-text: #1a1f2b;
+  --clv-text-muted: #5a6472;
+  --clv-text-subtle: #8a93a2;
+  --clv-accent: #5457e6;
+  --clv-accent-hover: #6366f1;
+  --clv-accent-press: #4548c7;
+  --clv-accent-subtle: rgba(99, 102, 241, 0.1);
+  --clv-ring: rgba(99, 102, 241, 0.45);
+  --clv-ok: #059669;
+  --clv-ok-subtle: rgba(5, 150, 105, 0.1);
+  --clv-warn: #d97706;
+  --clv-warn-subtle: rgba(217, 119, 6, 0.1);
+  --clv-danger: #e11d48;
+  --clv-danger-subtle: rgba(225, 29, 72, 0.1);
+  --clv-offline: #64748b;
+  --clv-offline-subtle: rgba(100, 116, 139, 0.1);
+  --clv-shadow-1: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --clv-shadow-2: 0 4px 12px rgba(16, 24, 40, 0.08);
+  --clv-shadow-3: 0 12px 32px rgba(16, 24, 40, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --clv-dur-fast: 0ms;
+    --clv-dur-base: 0ms;
+    --clv-dur-slow: 0ms;
+  }
+}
