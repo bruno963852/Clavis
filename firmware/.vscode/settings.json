@@ -11,7 +11,7 @@
   "clangd.arguments": [
     "--background-index",
     "--query-driver=**",
-    "--compile-commands-dir=/var/home/brunomartins/Projetos/esp32/tranca/build"
+    "--compile-commands-dir=${workspaceFolder}/build"
   ],
   "idf.port": "/dev/ttyACM0"
 }

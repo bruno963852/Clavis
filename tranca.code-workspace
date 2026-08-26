@@ -1,0 +1,18 @@
+{
+  // Workspace multi-root: uma janela só para firmware + web + raiz.
+  // Abra por File > Open Workspace from File. Depois escolha o projeto ESP-IDF
+  // ativo com "ESP-IDF: Pick a Workspace Folder" (ou o ícone na status bar).
+  "folders": [
+    { "name": "firmware", "path": "firmware" },
+    { "name": "web", "path": "web" },
+    { "name": "· raiz", "path": "." }
+  ],
+  "settings": {
+    // Evita a duplicação visual: esconde firmware/ e web/ dentro da pasta "raiz"
+    // (eles já aparecem como pastas próprias). Não afeta as pastas dedicadas.
+    "files.exclude": {
+      "firmware": true,
+      "web": true
+    }
+  }
+}
