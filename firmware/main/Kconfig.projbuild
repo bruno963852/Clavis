@@ -11,4 +11,25 @@ config TRANCA_CONSOLE_ENABLED
       porta USB consegue abrir ou reconfigurar a fechadura pelo terminal. O
       controle pelo botao fisico e pela API em codigo continua funcionando.
 
+config TRANCA_BLE_CONSOLE
+    bool "Habilitar console de comandos via BLE (NUS)"
+    depends on BT_NIMBLE_ENABLED
+    default y
+    help
+      Expoe o MESMO console de comandos por BLE, no formato Nordic UART
+      Service (NUS): funciona com apps de "serial bluetooth" (Serial
+      Bluetooth Terminal, nRF Connect...). Exige pareamento com bonding,
+      Secure Connections e passkey (MITM); a caracteristica de escrita so
+      aceita link cifrado e autenticado.
+
+config TRANCA_BLE_PASSKEY
+    int "Passkey de pareamento BLE (6 digitos)"
+    depends on TRANCA_BLE_CONSOLE
+    range 0 999999
+    default 123456
+    help
+      Passkey estatica exigida no pareamento (digitada no celular). TROQUE
+      este valor: e ele que impede um estranho de parear com a fechadura.
+      TODO: mover para o NVS junto com a senha do admin.
+
 endmenu

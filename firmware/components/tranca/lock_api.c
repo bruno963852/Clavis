@@ -27,17 +27,16 @@
 #include "freertos/queue.h"
 #include "esp_random.h"
 
-/* --- Tempos das sequencias --- */
-#define STEP_GAP_MS          100   /* intervalo entre passos logicos      */
-/* Holds com folga LARGA sobre o nominal: a tranca so comeca a contar quando a
- * varredura+debounce dela detecta a tecla (e pode ignorar teclas durante o bipe
- * do passo anterior). Com margem de 200 ms (ex.: 5200) o hold efetivo ficava
- * abaixo do limiar e a acao nao disparava. Segurar alem do limiar e inofensivo. */
-#define HOLD_CFG_3S_MS       4500  /* "segurar CFG por 3 s"               */
-#define HOLD_CFG_5S_MS       7000  /* "segurar CFG por 5 s"               */
-#define MENU_SETTLE_MS       400   /* apos escolher opcao de menu, antes do hold */
-#define CONFIRM_TIMEOUT_MS   4000  /* espera pela mudanca do sensor       */
-#define EXCLUSAO_BEEPS_MS    2500  /* sequencia de bipes que confirma a exclusao */
+/* --- Tempos das sequencias ---
+ * Ajustaveis em runtime (defaults e racional dos holds em lock_params.c). */
+#define STEP_GAP_MS          tranca_tempo_get(TRANCA_TEMPO_STEP_GAP)
+#define HOLD_CFG_3S_MS       tranca_tempo_get(TRANCA_TEMPO_HOLD_CFG_3S)
+#define HOLD_CFG_5S_MS       tranca_tempo_get(TRANCA_TEMPO_HOLD_CFG_5S)
+#define MENU_SETTLE_MS       tranca_tempo_get(TRANCA_TEMPO_MENU_SETTLE)
+#define CONFIRM_TIMEOUT_MS   tranca_tempo_get(TRANCA_TEMPO_CONFIRM_TIMEOUT)
+#define EXCLUSAO_BEEPS_MS    tranca_tempo_get(TRANCA_TEMPO_EXCLUSAO_BEEPS)
+
+/* Interno (fila de comandos), nao interage com a tranca: fica fixo. */
 #define CMD_ENQUEUE_WAIT_MS  300   /* espera por vaga na fila de comandos */
 
 #define TRANCA_TASK_PRIO     10
@@ -67,12 +66,16 @@ typedef struct {
 static QueueHandle_t s_cmd_queue;
 static TaskHandle_t  s_tranca_task;
 
+/* Pausa padrao entre passos logicos de uma sequencia (pacing, nao espera por
+ * evento): da tempo de a tranca processar o passo anterior. */
 static void step_delay(void) { vTaskDelay(pdMS_TO_TICKS(STEP_GAP_MS)); }
 
 /* ===================================================================== */
 /*  Sequencias do manual (rodam APENAS na task "tranca")                  */
 /* ===================================================================== */
 
+/* Abertura comum (manual 8.1): senha + ✓. Confirmacao REAL pelo sensor de
+ * lingueta: retorna true so se a porta destrancou dentro do timeout. */
 static bool op_abrir(const char *senha)
 {
     printf("\n=== ABRIR (senha) ===\n");
@@ -87,6 +90,7 @@ static bool op_abrir(const char *senha)
     return ok;
 }
 
+/* Abertura silenciosa (manual 8.2): ⚙️ antes da senha suprime os bipes. */
 static bool op_abrir_silenciosa(const char *senha)
 {
     printf("\n=== ABRIR (silenciosa) ===\n");
@@ -100,6 +104,9 @@ static bool op_abrir_silenciosa(const char *senha)
     return ok;
 }
 
+/* Abertura antifurto (dica do manual 8.1): prefixa a senha com 2..4 digitos
+ * aleatorios - a FR10 aceita a senha em qualquer posicao da digitacao, e o
+ * prefixo dificulta descobrir a senha observando o teclado. */
 static bool op_abrir_antifurto(const char *senha)
 {
     char pad[6];
@@ -119,6 +126,7 @@ static bool op_abrir_antifurto(const char *senha)
     return ok;
 }
 
+/* Trancamento (manual 8.4): so ⚙️ com o teclado aceso. Confirma pelo sensor. */
 static bool op_trancar(void)
 {
     printf("\n=== TRANCAR ===\n");
@@ -142,6 +150,9 @@ static void cfg_prefixo(const char *senha)
     kbd_hold_cfg(HOLD_CFG_3S_MS);
 }
 
+/* Travamento automatico (manual 7.2): menu de config + ✓ + digito 4 (ativa)
+ * ou 7 (desativa). Sem oraculo: o retorno true so diz que a sequencia foi
+ * digitada (a confirmacao real seria o bipe - ver roadmap do buzzer). */
 static bool op_travamento_auto(bool ativar, const char *senha)
 {
     printf("\n=== TRAVAMENTO AUTOMATICO: %s ===\n", ativar ? "ATIVAR" : "DESATIVAR");
@@ -153,6 +164,8 @@ static bool op_travamento_auto(bool ativar, const char *senha)
     return true;
 }
 
+/* Volume do buzzer (manual 7.3): cada digito 3 aumenta / 6 diminui um passo.
+ * Usa a senha do admin registrada. Sem oraculo (mesma limitacao do travauto). */
 static bool op_volume(int passos)
 {
     printf("\n=== VOLUME: %+d passo(s) ===\n", passos);
@@ -192,6 +205,10 @@ static void cadastro_sufixo(void)
     kbd_dormir();
 }
 
+/* Troca a senha do admin (manual 7.1, opcao 0): digita a nova 2x e, se a
+ * sequencia concluiu, atualiza a copia local para os proximos cadastros.
+ * CUIDADO: se a tranca recusar silenciosamente, a copia local dessincroniza
+ * (risco de lockout) - por isso o selftest nao exercita esta funcao. */
 static bool op_set_admin(const char *nova)
 {
     printf("\n=== CADASTRO: alterar senha do ADMIN ===\n");
@@ -205,6 +222,8 @@ static bool op_set_admin(const char *nova)
     return true;
 }
 
+/* Cadastra senha de usuario (manual 7.1, opcao 1 - o 3 e so na EXCLUSAO; o
+ * digito errado ja fez `user-add` nao gravar). Nova senha digitada 2x. */
 static bool op_cadastrar_usuario(const char *nova)
 {
     printf("\n=== CADASTRO: senha de USUARIO ===\n");
@@ -217,6 +236,8 @@ static bool op_cadastrar_usuario(const char *nova)
     return true;
 }
 
+/* Cadastra senha de visitante (manual 7.1, opcao 4): vale UMA abertura e a
+ * tranca a apaga sozinha depois do uso. */
 static bool op_cadastrar_visitante(const char *nova)
 {
     printf("\n=== CADASTRO: senha de VISITANTE ===\n");
@@ -242,6 +263,8 @@ static void exclusao_sufixo(void)
     kbd_dormir();
 }
 
+/* Apaga a senha de usuario da posicao 1..4 (manual 7.1, menu de exclusao,
+ * opcao 3). O ✓ e o UNICO de confirmacao (passo 6) - sem ✓ final. */
 static bool op_apagar_usuario(int posicao)
 {
     printf("\n=== EXCLUSAO: usuario posicao %d ===\n", posicao);
@@ -255,6 +278,7 @@ static bool op_apagar_usuario(int posicao)
     return true;
 }
 
+/* Apaga a senha de visitante da posicao 1..4 (menu de exclusao, opcao 6). */
 static bool op_apagar_visitante(int posicao)
 {
     printf("\n=== EXCLUSAO: visitante posicao %d ===\n", posicao);
@@ -268,6 +292,8 @@ static bool op_apagar_visitante(int posicao)
     return true;
 }
 
+/* Apaga TODAS as senhas de usuario: menu de exclusao (3) + hold de ⚙️ 5 s.
+ * O hold JA e o ultimo passo (um ✓ extra caia nos bipes e cancelava). */
 static bool op_apagar_usuarios_todos(void)
 {
     printf("\n=== EXCLUSAO: TODOS os usuarios ===\n");
@@ -280,6 +306,7 @@ static bool op_apagar_usuarios_todos(void)
     return true;
 }
 
+/* Apaga TODAS as senhas de visitante: menu de exclusao (6) + hold de 5 s. */
 static bool op_apagar_visitantes_todos(void)
 {
     printf("\n=== EXCLUSAO: TODOS os visitantes ===\n");
@@ -296,6 +323,8 @@ static bool op_apagar_visitantes_todos(void)
 /*  Task "tranca" - dona do teclado, consome a fila de comandos           */
 /* ===================================================================== */
 
+/* Despacha um comando da fila para a sequencia op_* correspondente. Roda
+ * APENAS na task "tranca" - e o unico caminho ate o teclado. */
 static bool executar(const tranca_cmd_t *c)
 {
     switch (c->op) {
@@ -316,6 +345,9 @@ static bool executar(const tranca_cmd_t *c)
     return false;
 }
 
+/* Task "tranca": consome a fila de comandos um a um (a fila de tamanho 1 + o
+ * bloqueio do chamador substituem o mutex antigo), escreve o resultado e
+ * libera o semaforo do chamador. */
 static void tranca_task(void *arg)
 {
     tranca_cmd_t cmd;
@@ -357,6 +389,9 @@ static bool enviar_e_esperar(tranca_op_t op, const char *senha, int arg)
 /*  API publica (wrappers finos sobre a fila)                             */
 /* ===================================================================== */
 
+/* Registra no firmware a senha ATUAL do admin (nao altera nada na tranca; ver
+ * tranca.h). Escrita direta, sem fila: e so uma copia local usada pelas
+ * sequencias de cadastro. */
 void tranca_set_senha_admin(const char *senha)
 {
     strncpy(g_senha_admin, senha, sizeof(g_senha_admin) - 1);
@@ -386,6 +421,8 @@ void tranca_apagar_visitantes_todos(void)    { enviar_e_esperar(OP_APAGAR_VISITA
 /*  Inicializacao                                                         */
 /* ===================================================================== */
 
+/* Inicializa o componente: GPIOs do teclado e do sensor, fila de comandos e a
+ * task "tranca". Idempotente (fila/task so na 1a chamada). Ver tranca.h. */
 void tranca_init(void)
 {
     kbd_init();      /* matriz + tamper + botao de cadastro + servico de ISR */

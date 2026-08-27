@@ -20,6 +20,8 @@
 /* Pausa curta entre passos, para a tranca assentar entre operacoes. */
 #define PASSO_MS 400
 
+/* Loga PASS/FALHA de um item, acumula em *falhas e devolve a condicao (para
+ * encadear itens que so fazem sentido se o anterior passou). */
 static int check(const char *nome, bool cond, int *falhas)
 {
     printf("  [%s] %s\n", cond ? "PASS" : "FALHA", nome);
@@ -34,6 +36,7 @@ static void gera_senha(char *buf7)
     buf7[6] = 0;
 }
 
+/* Pausa entre operacoes do teste (pacing; nao e espera por evento). */
 static void passo(void) { vTaskDelay(pdMS_TO_TICKS(PASSO_MS)); }
 
 /* Tranca e confirma pelo sensor. Retorna true se realmente trancou. Usado como
@@ -45,6 +48,9 @@ static bool garantir_trancada(void)
     return tranca_esta_trancada();
 }
 
+/* Autoteste completo (ver contrato em tranca.h): exercita operacao basica,
+ * cadastro/exclusao de usuario e visitante de ponta a ponta, sempre provando o
+ * efeito pelo sensor de lingueta. Retorna o numero de falhas. */
 int tranca_selftest(const char *senha_abre)
 {
     int falhas = 0;

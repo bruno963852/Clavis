@@ -1,4 +1,4 @@
-idf_component_register(SRCS "lock_api.c"
+idf_component_register(SRCS "lock_params.c" "lock_api.c"
                             "lock_keyboard_controller.c"
                             "lock_sensor.c"
                             "tranca_selftest.c"

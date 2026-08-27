@@ -14,6 +14,7 @@
 #define TRANCA_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,6 +66,38 @@ void tranca_apagar_usuario(int posicao);      /* posicao 1..4; manual 7.1 */
 void tranca_apagar_visitante(int posicao);    /* posicao 1..4; manual 7.1 */
 void tranca_apagar_usuarios_todos(void);      /* manual 7.1 */
 void tranca_apagar_visitantes_todos(void);    /* manual 7.1 */
+
+/* --- Tempos das sequencias (ajustaveis em runtime) --------------------- */
+/* Cada tempo tem um default validado pelo selftest (ver lock_params.c) e um
+ * valor atual que pode ser alterado sem recompilar. O componente NAO persiste
+ * nada: a aplicacao (main/nvs_controller.c) salva/carrega do NVS usando
+ * tranca_tempo_nome() como chave. CUIDADO: reduzir os holds/settles abaixo dos
+ * defaults quebra os fluxos de cadastro/exclusao (a tranca so conta o hold
+ * depois que a varredura dela detecta a tecla). */
+typedef enum {
+    TRANCA_TEMPO_KEY_PRESS = 0,   /* duracao de um toque de tecla           */
+    TRANCA_TEMPO_KEY_GAP,         /* intervalo entre teclas                 */
+    TRANCA_TEMPO_WAKE_SETTLE,     /* apos acordar o teclado (tamper IO23)   */
+    TRANCA_TEMPO_CAD_PULSE,       /* pulso no botao de cadastro (IO22)      */
+    TRANCA_TEMPO_CAD_SETTLE,      /* apos o pulso de cadastro               */
+    TRANCA_TEMPO_STEP_GAP,        /* intervalo entre passos logicos         */
+    TRANCA_TEMPO_HOLD_CFG_3S,     /* "segurar CFG por 3 s" do manual        */
+    TRANCA_TEMPO_HOLD_CFG_5S,     /* "segurar CFG por 5 s" do manual        */
+    TRANCA_TEMPO_MENU_SETTLE,     /* apos escolher opcao de menu            */
+    TRANCA_TEMPO_CONFIRM_TIMEOUT, /* espera pela mudanca do sensor          */
+    TRANCA_TEMPO_EXCLUSAO_BEEPS,  /* bipes que confirmam a exclusao         */
+    TRANCA_TEMPO_SENSOR_DEBOUNCE, /* debounce do sensor de lingueta (IO21)  */
+    TRANCA_TEMPO_COUNT
+} tranca_tempo_id_t;
+
+uint32_t    tranca_tempo_get(tranca_tempo_id_t id);       /* valor atual (ms) */
+uint32_t    tranca_tempo_default(tranca_tempo_id_t id);   /* default validado */
+/* Aplica um novo valor. Retorna false se id/valor for invalido (> 60000 ms). */
+bool        tranca_tempo_set(tranca_tempo_id_t id, uint32_t ms);
+const char *tranca_tempo_nome(tranca_tempo_id_t id);      /* console + chave NVS */
+const char *tranca_tempo_descricao(tranca_tempo_id_t id);
+/* Busca o id pelo nome curto. Retorna false se nao existir. */
+bool        tranca_tempo_por_nome(const char *nome, tranca_tempo_id_t *id);
 
 #ifdef __cplusplus
 }

@@ -23,6 +23,8 @@
 
 static TaskHandle_t s_btn_task;
 
+/* ISR de qualquer borda do IO9: so acorda a task "botao" (debounce e leitura
+ * de nivel ficam em contexto de task). */
 static void IRAM_ATTR btn_isr(void *arg)
 {
     BaseType_t hp = pdFALSE;
@@ -30,6 +32,10 @@ static void IRAM_ATTR btn_isr(void *arg)
     portYIELD_FROM_ISR(hp);
 }
 
+/* Task "botao": dorme em notification ate uma borda, assenta (debounce) e, se
+ * o botao esta mesmo pressionado, alterna abrir/trancar conforme o estado REAL
+ * do sensor. Depois espera SOLTAR (tambem com debounce) para 1 aperto = 1
+ * comando, mesmo que o usuario segure o botao. */
 static void botao_task(void *arg)
 {
     for (;;) {
@@ -50,6 +56,8 @@ static void botao_task(void *arg)
     }
 }
 
+/* Configura o IO9 (pull-up interno, ativo em baixo) e sobe a task "botao".
+ * Requer tranca_init() antes: o servico de ISR por pino ja fica instalado. */
 void buttons_init(void)
 {
     gpio_config_t btn_cfg = {

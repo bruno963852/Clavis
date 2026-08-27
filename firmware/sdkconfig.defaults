@@ -1,3 +1,9 @@
 # Console pelo USB Serial JTAG nativo do ESP32-C6 (REPL interativo no monitor).
 # Libera o UART0 (GPIO16/17), que usamos como colunas da matriz.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Bluetooth LE: console da tranca via NUS (host NimBLE; o C6 nao tem BT Classic)
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1

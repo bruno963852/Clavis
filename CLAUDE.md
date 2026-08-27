@@ -44,14 +44,27 @@ Sinais de controle:
   - `lock_sensor.c/.h` — sensor de lingueta IO21: ISR + task `sensor` (debounce,
     log de transições) + `sensor_aguardar_estado()`. Implementa
     `tranca_esta_trancada()`.
+  - `lock_params.c` — tempos das sequências ajustáveis em runtime
+    (`tranca_tempo_*`): tabela default validado + valor atual. O componente NÃO
+    conhece NVS; `tranca_tempo_nome()` é a chave usada pela aplicação.
   - `tranca_selftest.c` — `tranca_selftest()` (autoteste pelo sensor IO21).
 - `main/` — aplicação.
   - `main.c` — só inicializa e orquestra (nada de lógica).
   - `buttons_controller.c/.h` — botões da aplicação: IO9 por ISR + debounce em
     task `botao`; novos botões entram aqui.
-  - `console_cmds.c/.h` — REPL de comandos (só se `CONFIG_TRANCA_CONSOLE_ENABLED`);
-    o esp_console roda o REPL em task própria.
-  - `Kconfig.projbuild` — opção `CONFIG_TRANCA_CONSOLE_ENABLED` (default y).
+  - `nvs_controller.c/.h` — dono único do NVS (namespace `tranca`): carrega os
+    tempos salvos no boot e persiste alterações; senha admin/credenciais entram
+    aqui depois.
+  - `console_cmds.c/.h` — comandos do esp_console (compilados se console USB
+    OU BLE); `console_registrar_comandos()` é compartilhado, o REPL USB fica
+    atrás de `CONFIG_TRANCA_CONSOLE_ENABLED`.
+  - `ble_console_controller.c/.h` — o MESMO console via BLE/NUS (task `blecon`):
+    RX write → linhas → `esp_console_run()`; saída via tee `funopen` no stdout
+    global (picolibc não tem stdout por task) → notify TX fatiado por MTU.
+    Segurança: bonding + Secure Connections + passkey estática
+    (`CONFIG_TRANCA_BLE_PASSKEY`); escrita exige link cifrado+autenticado.
+  - `Kconfig.projbuild` — `CONFIG_TRANCA_CONSOLE_ENABLED`,
+    `CONFIG_TRANCA_BLE_CONSOLE` (default y) e `CONFIG_TRANCA_BLE_PASSKEY`.
 
 ## Diretrizes de código (seguir SEMPRE — pedido do Bruno)
 
@@ -72,6 +85,14 @@ Sinais de controle:
   explícitas, ISRs mínimas (`IRAM_ATTR`, `*FromISR`, `portYIELD_FROM_ISR`),
   `assert`/`ESP_ERROR_CHECK` em criação de recursos, comentários explicando o
   "porquê" (em português, sem acentos no código).
+- **Documentação ampla e obrigatória**: TODO arquivo `.c`/`.h` começa com um
+  cabeçalho explicando a responsabilidade e o desenho do módulo; TODA função
+  (incluindo `static`, ISRs e tasks) tem docstring de bloco `/* ... */` logo
+  acima, cobrindo o papel, o contrato (parâmetros/retorno quando não óbvios)
+  e o contexto de execução (em qual task roda, se bloqueia, se é ISR).
+  Referenciar a seção do manual da FR10 quando a função implementa uma
+  sequência dele. Em português, sem acentos, focando o porquê — não parafrasear
+  o código.
 
 API (ver tranca.h): `tranca_init`, `tranca_set_senha_admin`, `tranca_esta_trancada`,
 `tranca_abrir`/`_silenciosa`/`_antifurto` e `tranca_trancar` (retornam bool
@@ -97,7 +118,8 @@ no `sdkconfig` (+ `sdkconfig.defaults`), porque o UART0 (GPIO16/17) é usado pel
 matriz. Comandos: `estado`, `abrir [senha]`, `trancar`, `abrir-sil`, `abrir-anti`,
 `travauto <on|off> <senha>`, `volume <+N|-N>`, `admin-senha`, `admin-set`,
 `user-add`, `visit-add`, `user-del <1-4>`, `visit-del <1-4>`, `user-del-all`,
-`visit-del-all`, `selftest <senha_admin>`.
+`visit-del-all`, `selftest <senha_admin>`, `tempo [nome] [ms|default]` (tempos
+das sequências; persistem no NVS; `tempo default` restaura todos).
 
 ## Fatos importantes / armadilhas (não esquecer)
 
@@ -147,15 +169,27 @@ Causas raiz encontradas no caminho (todas corrigidas), para referência:
 4. ✓ extra após o hold da exclusão (exclusão NÃO tem ✓ final; a individual
    tem um ✓ ÚNICO) + margem de hold curta demais: a tranca só conta o hold
    depois que a varredura/debounce dela detecta a tecla. Valores validados:
-   `HOLD_CFG_5S_MS=7000`, `HOLD_CFG_3S_MS=4500`, `MENU_SETTLE_MS=400`,
-   `EXCLUSAO_BEEPS_MS=2500`. **Não "otimizar" esses tempos para baixo.**
+   `hold_cfg_5s=7000`, `hold_cfg_3s=4500`, `menu_settle=400`,
+   `exclusao_beeps=2500`. **Não "otimizar" esses tempos para baixo.** Os tempos
+   agora são configuráveis em runtime (`tempo` no console, persistem no NVS);
+   os defaults em `lock_params.c` são esses valores validados.
 
 Não cobertos pelo selftest (limitações conhecidas): `admin-set` (risco de
 lockout), `travauto`/`volume` (sem oráculo — precisa ler o buzzer),
 exclusões individuais `user-del <pos>`/`visit-del <pos>` (nunca exercitadas).
 
-**Próximo passo (roadmap): NVS** (senha admin fora do código) e depois
-Wi-Fi/provisionamento → agente MQTT, reusando `tranca.h` como está.
+**NVS iniciado (2026-08-26):** os tempos das sequências já persistem no NVS
+(`lock_params.c` + `nvs_controller.c` + comando `tempo`).
+
+**Console BLE implementado (2026-08-26, AINDA NÃO testado no hardware):**
+`ble_console_controller.c` — NUS sobre NimBLE, anuncia como `tranca-fr10`,
+passkey default 123456 (TROCAR; TODO: mover para NVS). Testar com Serial
+Bluetooth Terminal / nRF Connect. Detalhes de design: stdout global do picolibc
+exigiu tee via `funopen` com demux por task; `esp_console_init` duplicado
+retorna `ESP_ERR_INVALID_STATE` (tolerado); bonds persistem no NVS.
+
+**Próximo passo:** flashar e testar o console BLE; senha admin + passkey no
+NVS; depois Wi-Fi/provisionamento → agente MQTT, reusando `tranca.h`.
 
 ## Roadmap (fora do escopo atual)
 

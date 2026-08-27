@@ -20,6 +20,7 @@
  */
 
 #include "lock_keyboard_controller.h"
+#include "tranca.h"   /* tranca_tempo_get */
 
 #include <stdio.h>
 #include <string.h>
@@ -62,12 +63,13 @@ static const char *KEYMAP[4][3] = {
 /* * ajuste conforme a eletrica do botao: aqui assume-se que apertar = puxar a
  *   linha para GND. No repouso o pino fica em alta impedancia (entrada).      */
 
-/* --- Tempos do teclado --- */
-#define KEY_PRESS_MS         100   /* duracao de um toque de tecla        */
-#define KEY_GAP_MS           100   /* intervalo entre teclas              */
-#define WAKE_SETTLE_MS       600   /* apos acordar o teclado              */
-#define CADASTRO_PULSE_MS    300   /* duracao do pulso no botao cadastro  */
-#define CADASTRO_SETTLE_MS   500   /* apos o pulso de cadastro            */
+/* --- Tempos do teclado ---
+ * Ajustaveis em runtime (defaults em lock_params.c). */
+#define KEY_PRESS_MS         tranca_tempo_get(TRANCA_TEMPO_KEY_PRESS)
+#define KEY_GAP_MS           tranca_tempo_get(TRANCA_TEMPO_KEY_GAP)
+#define WAKE_SETTLE_MS       tranca_tempo_get(TRANCA_TEMPO_WAKE_SETTLE)
+#define CADASTRO_PULSE_MS    tranca_tempo_get(TRANCA_TEMPO_CAD_PULSE)
+#define CADASTRO_SETTLE_MS   tranca_tempo_get(TRANCA_TEMPO_CAD_SETTLE)
 
 /* Uma tecla como par (linha, coluna). */
 typedef struct { int r, c; } tecla_t;
@@ -81,6 +83,7 @@ static volatile TaskHandle_t  s_key_waiter;        /* quem espera o timer     */
 static volatile uint32_t      s_mirror_row_mask;   /* linha dirigida          */
 static volatile uint32_t      s_mirror_col_mask;   /* coluna observada        */
 
+/* Tempo desde o boot em segundos, so para os logs. */
 static inline double t_now(void) { return esp_timer_get_time() / 1e6; }
 
 /* Copia o nivel atual da coluna para a linha (nucleo do espelhamento).
@@ -93,6 +96,7 @@ static void IRAM_ATTR mirror_apply(void)
         REG_WRITE(GPIO_OUT_W1TC_REG, s_mirror_row_mask);
 }
 
+/* ISR de borda da coluna observada: so reaplica o espelhamento. */
 static void IRAM_ATTR mirror_isr(void *arg) { mirror_apply(); }
 
 /* Timer one-shot: fim da duracao do toque -> acorda a task que segura a tecla. */
@@ -138,11 +142,16 @@ static void press_key(tecla_t k, uint32_t ms)
     gpio_set_direction(rgpio, GPIO_MODE_INPUT);  /* solta a tecla */
 }
 
+/* Intervalo entre teclas (pacing): a varredura da tranca precisa ver a tecla
+ * SOLTA entre dois toques para nao emendar as digitacoes. */
 static void key_gap(void) { vTaskDelay(pdMS_TO_TICKS(KEY_GAP_MS)); }
 
+/* Toque curto nas teclas especiais, ja com o intervalo padrao apos o toque. */
 void kbd_press_ok(void)  { press_key(TECLA_OK,  KEY_PRESS_MS); key_gap(); }
 void kbd_press_cfg(void) { press_key(TECLA_CFG, KEY_PRESS_MS); key_gap(); }
 
+/* Segura ⚙️ por 'ms' (holds de 3 s / 5 s do manual - com folga, ver
+ * lock_params.c): o mesmo press_key, so com duracao longa. */
 void kbd_hold_cfg(uint32_t ms) { press_key(TECLA_CFG, ms); key_gap(); }
 
 /* Localiza a tecla de um digito '0'..'9' no KEYMAP. Retorna true se achou. */
@@ -155,6 +164,8 @@ static bool find_digit(char ch, tecla_t *out)
     return false;
 }
 
+/* Digita uma sequencia de digitos '0'..'9', um toque + intervalo por digito.
+ * Caracteres que nao sao digitos sao ignorados em silencio. */
 void kbd_digitar(const char *seq)
 {
     for (const char *p = seq; *p; p++) {
@@ -174,6 +185,8 @@ void kbd_acordar(void)
     vTaskDelay(pdMS_TO_TICKS(WAKE_SETTLE_MS));
 }
 
+/* Dorme o teclado (simula fechar a tampa). Sem settle: nada depende de o
+ * teclado estar dormindo "assentado". */
 void kbd_dormir(void)
 {
     gpio_set_level(GPIO_TAMPER, TAMPER_FECHADA);
@@ -194,6 +207,10 @@ void kbd_toggle_cadastro(const char *acao)
     vTaskDelay(pdMS_TO_TICKS(CADASTRO_SETTLE_MS));
 }
 
+/* Configura os GPIOs (matriz passiva em entrada, tamper em saida "fechada",
+ * botao de cadastro em alta impedancia), instala o servico de ISR por pino
+ * (compartilhado com sensor/botoes) e cria o timer one-shot do toque.
+ * Idempotente. */
 void kbd_init(void)
 {
     /* matriz: tudo entrada (passivo) */

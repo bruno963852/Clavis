@@ -9,7 +9,9 @@
 #include "console_cmds.h"
 #include "sdkconfig.h"
 
-#if CONFIG_TRANCA_CONSOLE_ENABLED
+/* Os comandos sao compilados se QUALQUER transporte de console existir
+ * (REPL USB ou console BLE); o REPL em si fica atras do proprio Kconfig. */
+#if CONFIG_TRANCA_CONSOLE_ENABLED || CONFIG_TRANCA_BLE_CONSOLE
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +19,7 @@
 #include "esp_console.h"
 #include "argtable3/argtable3.h"
 #include "tranca.h"
+#include "nvs_controller.h"
 
 #define SENHA_ABRIR_DEFAULT "1234"
 
@@ -24,6 +27,8 @@
 typedef struct { struct arg_str *senha; struct arg_end *end; } senha_arg_t;
 
 /* ---- helper de parse ------------------------------------------------- */
+/* Roda o arg_parse e, em erro, imprime a explicacao do argtable no stderr.
+ * Retorna 1 em erro (handlers retornam direto). */
 static int parse_ou_erro(void **argtable, struct arg_end *end, int argc, char **argv)
 {
     if (arg_parse(argc, argv, argtable) != 0) {
@@ -33,6 +38,7 @@ static int parse_ou_erro(void **argtable, struct arg_end *end, int argc, char **
     return 0;
 }
 
+/* Formato unico de resultado das operacoes confirmadas pelo sensor. */
 static void print_resultado(const char *acao, bool ok)
 {
     printf(">> %s: %s\n", acao, ok ? "CONFIRMADO" : "FALHOU");
@@ -42,24 +48,28 @@ static void print_resultado(const char *acao, bool ok)
 /*  estado / trancar / *-del-all  (sem argumentos)                        */
 /* ===================================================================== */
 
+/* `estado`: leitura instantanea do sensor de lingueta. */
 static int cmd_estado(int argc, char **argv)
 {
     printf(">> porta: %s\n", tranca_esta_trancada() ? "TRANCADA" : "DESTRANCADA");
     return 0;
 }
 
+/* `trancar`: tranca e confirma pelo sensor. */
 static int cmd_trancar(int argc, char **argv)
 {
     print_resultado("trancar", tranca_trancar());
     return 0;
 }
 
+/* `user-del-all`: apaga TODAS as senhas de usuario (porta aberta). */
 static int cmd_user_del_all(int argc, char **argv)
 {
     tranca_apagar_usuarios_todos();
     return 0;
 }
 
+/* `visit-del-all`: apaga TODAS as senhas de visitante (porta aberta). */
 static int cmd_visit_del_all(int argc, char **argv)
 {
     tranca_apagar_visitantes_todos();
@@ -72,6 +82,7 @@ static int cmd_visit_del_all(int argc, char **argv)
 
 static senha_arg_t abrir_args;
 
+/* `abrir [senha]`: abertura comum; sem argumento usa a senha default do demo. */
 static int cmd_abrir(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&abrir_args, abrir_args.end, argc, argv)) return 1;
@@ -83,6 +94,7 @@ static int cmd_abrir(int argc, char **argv)
 
 static senha_arg_t abrir_sil_args;
 
+/* `abrir-sil <senha>`: abertura em modo silencioso (sem bipes). */
 static int cmd_abrir_sil(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&abrir_sil_args, abrir_sil_args.end, argc, argv)) return 1;
@@ -92,6 +104,7 @@ static int cmd_abrir_sil(int argc, char **argv)
 
 static senha_arg_t abrir_anti_args;
 
+/* `abrir-anti <senha>`: abertura com prefixo de digitos aleatorios. */
 static int cmd_abrir_anti(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&abrir_anti_args, abrir_anti_args.end, argc, argv)) return 1;
@@ -101,6 +114,8 @@ static int cmd_abrir_anti(int argc, char **argv)
 
 static senha_arg_t admin_senha_args;
 
+/* `admin-senha <senha>`: informa ao FIRMWARE a senha atual do admin (nao muda
+ * nada na tranca; os cadastros digitam essa senha). */
 static int cmd_admin_senha(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&admin_senha_args, admin_senha_args.end, argc, argv)) return 1;
@@ -111,6 +126,8 @@ static int cmd_admin_senha(int argc, char **argv)
 
 static senha_arg_t selftest_args;
 
+/* `selftest <senha_admin>`: autoteste DESTRUTIVO (apaga usuarios/visitantes);
+ * a senha e exigida como argumento justamente para nao rodar por engano. */
 static int cmd_selftest(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&selftest_args, selftest_args.end, argc, argv)) return 1;
@@ -125,6 +142,7 @@ static int cmd_selftest(int argc, char **argv)
 
 static senha_arg_t admin_set_args;
 
+/* `admin-set <nova>`: ALTERA a senha do admin na tranca (porta aberta). */
 static int cmd_admin_set(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&admin_set_args, admin_set_args.end, argc, argv)) return 1;
@@ -134,6 +152,7 @@ static int cmd_admin_set(int argc, char **argv)
 
 static senha_arg_t user_add_args;
 
+/* `user-add <senha>`: cadastra senha de usuario (porta aberta). */
 static int cmd_user_add(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&user_add_args, user_add_args.end, argc, argv)) return 1;
@@ -143,6 +162,7 @@ static int cmd_user_add(int argc, char **argv)
 
 static senha_arg_t visit_add_args;
 
+/* `visit-add <senha>`: cadastra senha de visitante, valida para UMA abertura. */
 static int cmd_visit_add(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&visit_add_args, visit_add_args.end, argc, argv)) return 1;
@@ -160,6 +180,7 @@ static struct {
     struct arg_end *end;
 } travauto_args;
 
+/* `travauto <on|off> <senha>`: liga/desliga o travamento automatico. */
 static int cmd_travauto(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&travauto_args, travauto_args.end, argc, argv)) return 1;
@@ -186,11 +207,75 @@ static int cmd_volume(int argc, char **argv)
 }
 
 /* ===================================================================== */
+/*  tempo [nome] [ms|default]  -  tempos das sequencias (persistem no NVS) */
+/* ===================================================================== */
+
+static void tempo_print(tranca_tempo_id_t id)
+{
+    uint32_t atual = tranca_tempo_get(id);
+    uint32_t def   = tranca_tempo_default(id);
+    printf("  %-15s %6u ms  (default %5u%s)  %s\n",
+           tranca_tempo_nome(id), (unsigned)atual, (unsigned)def,
+           atual != def ? " *" : "", tranca_tempo_descricao(id));
+}
+
+/* Sem argtable pelo mesmo motivo do `volume`: subcomando variavel (0-2 args)
+ * fica mais simples lendo argv direto. */
+static int cmd_tempo(int argc, char **argv)
+{
+    if (argc == 1) {
+        printf("tempos das sequencias (* = alterado; persistem no NVS):\n");
+        for (int i = 0; i < TRANCA_TEMPO_COUNT; i++)
+            tempo_print((tranca_tempo_id_t)i);
+        printf("uso: tempo <nome> <ms> | tempo <nome> default | tempo default\n");
+        return 0;
+    }
+
+    if (argc == 2 && strcmp(argv[1], "default") == 0) {
+        esp_err_t err = nvs_controller_tempos_restaurar_todos();
+        if (err != ESP_OK) { printf("erro ao restaurar: %s\n", esp_err_to_name(err)); return 1; }
+        printf(">> todos os tempos restaurados ao default.\n");
+        return 0;
+    }
+
+    tranca_tempo_id_t id;
+    if (!tranca_tempo_por_nome(argv[1], &id)) {
+        printf("tempo desconhecido: '%s' (rode `tempo` para listar)\n", argv[1]);
+        return 1;
+    }
+
+    if (argc == 2) { tempo_print(id); return 0; }
+
+    if (argc == 3) {
+        esp_err_t err;
+        if (strcmp(argv[2], "default") == 0) {
+            err = nvs_controller_tempo_restaurar(id);
+        } else {
+            char *fim;
+            long ms = strtol(argv[2], &fim, 10);
+            if (*fim != 0 || ms < 0) {
+                printf("valor invalido: '%s' (ms >= 0)\n", argv[2]);
+                return 1;
+            }
+            err = nvs_controller_tempo_salvar(id, (uint32_t)ms);
+            if (err == ESP_ERR_INVALID_ARG) { printf("valor fora da faixa (max 60000 ms)\n"); return 1; }
+        }
+        if (err != ESP_OK) { printf("erro no NVS: %s\n", esp_err_to_name(err)); return 1; }
+        tempo_print(id);
+        return 0;
+    }
+
+    printf("uso: tempo [nome] [ms|default] | tempo default\n");
+    return 1;
+}
+
+/* ===================================================================== */
 /*  user-del <1-4> / visit-del <1-4>                                      */
 /* ===================================================================== */
 
 static struct { struct arg_int *pos; struct arg_end *end; } user_del_args;
 
+/* `user-del <1-4>`: apaga a senha de usuario da posicao dada (porta aberta). */
 static int cmd_user_del(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&user_del_args, user_del_args.end, argc, argv)) return 1;
@@ -202,6 +287,7 @@ static int cmd_user_del(int argc, char **argv)
 
 static struct { struct arg_int *pos; struct arg_end *end; } visit_del_args;
 
+/* `visit-del <1-4>`: apaga a senha de visitante da posicao dada. */
 static int cmd_visit_del(int argc, char **argv)
 {
     if (parse_ou_erro((void **)&visit_del_args, visit_del_args.end, argc, argv)) return 1;
@@ -227,12 +313,15 @@ static void reg_senha(const char *cmd, const char *help, esp_console_cmd_func_t 
     ESP_ERROR_CHECK(esp_console_cmd_register(&c));
 }
 
+/* Registra um comando sem argtable (sem argumentos, ou que le argv direto). */
 static void reg_simples(const char *cmd, const char *help, esp_console_cmd_func_t func)
 {
     const esp_console_cmd_t c = { .command = cmd, .help = help, .func = func };
     ESP_ERROR_CHECK(esp_console_cmd_register(&c));
 }
 
+/* Registra todos os comandos da tranca no esp_console (uma vez, via
+ * console_registrar_comandos). Novos comandos entram aqui. */
 static void registrar_comandos(void)
 {
     /* sem argumentos */
@@ -263,6 +352,9 @@ static void registrar_comandos(void)
     /* volume (sem argtable: aceita "-2" como argumento, nao como opcao) */
     reg_simples("volume", "Ajusta o volume: volume <+N|-N>  (+ aumenta, - diminui)", cmd_volume);
 
+    /* tempos das sequencias (persistem no NVS) */
+    reg_simples("tempo", "Mostra/ajusta os tempos das sequencias: tempo [nome] [ms|default]", cmd_tempo);
+
     /* user-del / visit-del */
     user_del_args.pos = arg_int1(NULL, NULL, "<1-4>", "posicao da senha");
     user_del_args.end = arg_end(2);
@@ -279,6 +371,28 @@ static void registrar_comandos(void)
     ESP_ERROR_CHECK(esp_console_cmd_register(&c_vd));
 }
 
+/* Registro compartilhado entre os transportes (REPL USB e console BLE); ver
+ * console_cmds.h. Exige o esp_console ja inicializado por quem chama. */
+void console_registrar_comandos(void)
+{
+    static bool registrado;   /* REPL USB e console BLE compartilham o registro */
+    if (registrado) return;
+    registrado = true;
+    ESP_ERROR_CHECK(esp_console_register_help_command());
+    registrar_comandos();
+}
+
+#else  /* nenhum transporte de console habilitado */
+
+void console_registrar_comandos(void) { }
+
+#endif
+
+#if CONFIG_TRANCA_CONSOLE_ENABLED
+
+/* Sobe o REPL interativo no USB Serial JTAG (o proprio `idf.py monitor`): cria
+ * o dispositivo, registra os comandos e inicia o laco do REPL em task propria
+ * do esp_console. */
 void console_tranca_start(void)
 {
     esp_console_repl_t *repl = NULL;
@@ -290,13 +404,12 @@ void console_tranca_start(void)
         ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&hw, &repl_config, &repl));
 
-    ESP_ERROR_CHECK(esp_console_register_help_command());
-    registrar_comandos();
+    console_registrar_comandos();
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }
 
-#else  /* console desabilitado por Kconfig (CONFIG_TRANCA_CONSOLE_ENABLED=n) */
+#else  /* REPL USB desabilitado por Kconfig (CONFIG_TRANCA_CONSOLE_ENABLED=n) */
 
 void console_tranca_start(void) { }
 
