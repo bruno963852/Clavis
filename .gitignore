@@ -11,3 +11,6 @@ dependencies.lock
 **/node_modules/
 **/dist/
 **/__pycache__/
+
+# artefato incremental do tsc (front-end)
+*.tsbuildinfo

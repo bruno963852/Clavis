@@ -147,7 +147,9 @@ async def device_events(
     res = await session.execute(
         select(LockEvent)
         .where(LockEvent.device_pk == device_pk)
-        .order_by(LockEvent.ts.desc())
+        # ts tem resolucao de segundo (server_default now()): varios eventos de
+        # uma mesma operacao empatam; o id desempata na ordem real de insercao
+        .order_by(LockEvent.ts.desc(), LockEvent.id.desc())
         .limit(limit)
     )
     return list(res.scalars())

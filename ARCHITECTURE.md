@@ -81,19 +81,21 @@ O back-end consome `state`/`evt`/`cfg/res`, persiste no Postgres e faz
 | Camada | O que é | Onde |
 |--------|---------|------|
 | Fechadura | API `tranca_*` (matriz, tamper, cadastro, sensor IO21) | `firmware/components/tranca` |
-| Agente MQTT | mapeia tópicos ↔ API; publica estado/eventos; TLS; LWT | `firmware/` (novo) |
-| Conectividade | Wi-Fi STA + provisionamento (AP no 1º boot) + NVS de segredos | `firmware/` (novo) |
-| Broker | EMQX com TLS + auth/ACL via back-end | `web/` (Docker) |
-| Back-end | FastAPI: REST + WebSocket + ponte MQTT + auditoria | `web/backend` |
-| Front-end | React/Vite: login, trancas em tempo real, cadastro, histórico | `web/frontend` |
+| Agente MQTT | mapeia tópicos ↔ API; publica estado/eventos; LWT; verifica assinatura (`cmd_verify`) — TLS pendente | `firmware/main/mqtt_agent.c` ✅ |
+| Conectividade | Wi-Fi STA (credenciais do NVS, provisão pelo console) + SNTP | `firmware/main/wifi_controller.c` ✅ |
+| Broker | EMQX; auth/ACL via hooks HTTP do back-end (`emqx/emqx.conf`) — TLS via Traefik | `web/` (Docker) ✅ |
+| Back-end | FastAPI: REST + WebSocket + ponte MQTT + auditoria + assinatura de comandos | `web/backend` ✅ |
+| Front-end | React/Vite: login, trancas em tempo real (WS), abrir/trancar confirmados pelo sensor, cadastro (segredos 1x), histórico, conta | `web/frontend` ✅ |
 | Borda | Traefik: TLS/ACME + roteamento | `web/` (Docker) |
 
 ## Fases
 
-Firmware: **(1)** senhas → NVS · **(2)** Wi-Fi + provisionamento (AP 1º boot) ·
-**(3)** agente MQTT/TLS reusando `tranca.h` · **(4)** OTA.
-Web: ver plano por fases em [web/README.md](web/docs/WEB.md).
+Firmware: **(1)** senhas → NVS ✅ · **(2)** Wi-Fi + provisão (pelo console, no
+NVS) ✅ · **(3)** agente MQTT reusando `tranca.h` ✅ (TLS pendente) · **(4)** OTA.
+Web: fases 1–6 ✅ (infra, back-end, ponte MQTT, auth de device, anti-replay,
+front-end) — ver [web/docs/WEB.md](web/docs/WEB.md); resta a fase 7
+(endurecimento).
 
-> Pré-condição: fechar o problema do **cadastro pelo IO22** (ver
-> [CLAUDE.md](CLAUDE.md) — "ESTADO ATUAL"). A operação básica (abrir/trancar) já
-> pode virar o MVP remoto antes disso.
+> Estado (2026-09-05): a cadeia completa **browser → API → EMQX → ESP → FR10 →
+> sensor → browser** está validada na tranca real (trancar 1,3 s / abrir 2,3 s
+> medidos na UI). Próximos: TLS no MQTT, canal `cfg` no firmware, OTA.

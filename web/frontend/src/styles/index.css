@@ -3,10 +3,28 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    /* fundo pintado tambem fora do #root (overscroll, barra do modal) */
+    background: var(--clv-bg);
+  }
   body {
-    @apply bg-bg text-fg font-sans antialiased;
+    @apply bg-bg text-fg font-sans text-md antialiased;
+    line-height: var(--clv-leading);
   }
   :focus-visible {
     @apply outline-none ring-4 ring-ring rounded-md;
+  }
+  /* inputs herdam a fonte da UI (o default do browser e monospace-ish) */
+  button, input, select, textarea {
+    font: inherit;
+  }
+}
+
+@layer utilities {
+  /* transicao padrao do design system (hover/estado) */
+  .clv-transition {
+    transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+    transition-duration: var(--clv-dur-base);
+    transition-timing-function: var(--clv-ease);
   }
 }

@@ -57,11 +57,21 @@ web/
 │       ├── models.py         # Device, LockEvent, User(admin)
 │       ├── security.py       # JWT, hashing, anti-replay do "abrir"
 │       └── api/              # routers: auth, devices, commands, ws, mqtt-hook
+├── emqx/emqx.conf            # authn/authz HTTP dos devices (token = MQTT_HOOK_TOKEN)
+├── design/                   # mocks das telas (Login, Main, Tranca, Conta, Modais)
 └── frontend/
     ├── Dockerfile            # multi-stage: node build → nginx
     ├── nginx.conf
     ├── package.json
-    └── src/                  # App, páginas, componentes, hook de WebSocket
+    ├── .env.development      # VITE_API_URL=http://localhost:8000
+    └── src/
+        ├── api/              # client.ts (fetch+JWT), types.ts, hooks.ts (TanStack Query)
+        ├── auth/             # AuthContext (login/logout, /auth/me)
+        ├── realtime/         # useRealtime: WebSocket → cache (sem polling)
+        ├── components/       # ui/ (Button, Field, Badge, Card, Modal, Toast), layout/, devices/
+        ├── pages/            # Login, Devices (dashboard), DeviceDetail, Account
+        ├── lib/              # format.ts (pt-BR, rótulos de eventos), theme.ts
+        └── styles/           # tokens.css (design system) + index.css (Tailwind)
 ```
 
 ## Segurança (é uma fechadura)
@@ -138,11 +148,41 @@ o Traefik emite os certificados automaticamente.
    seguida, **de ponta a ponta na tranca real** (2026-09-05: `POST /lock` →
    LOCKED em 1,5 s; `POST /unlock` → UNLOCKED em 2,5 s; HMAC verificado no ESP
    em 7 ms). cfg ainda vai em claro (assinar quando o firmware consumir).
-6. **Front-end**: login, lista de trancas com estado em tempo real, ações
-   (abrir/trancar), tela de cadastro de usuários, histórico de eventos.
+6. **Front-end** ✅ (2026-09-05): SPA React 18 + TypeScript + Vite + Tailwind
+   sobre os tokens do [design system](DESIGN_SYSTEM.md) (dark-first, tema claro),
+   fiel aos mocks de `web/design/`. Telas: **login** (JWT), **dashboard** (cards
+   com badge de status, RSSI, ação rápida, resumo por status, cadastro de tranca
+   → modal com os segredos exibidos **1x** + comandos prontos para o console do
+   ESP), **detalhe da tranca** (estado com abrir/trancar, histórico de eventos em
+   português, conexão MQTT/RSSI/firmware, renomear, remover com confirmação por
+   nome, rotação da `cmd_key`) e **conta** (dados, trocar senha, lista/criação de
+   administradores). **Tempo real** por WebSocket (`/ws?token=`) aplicado direto
+   no cache do TanStack Query (sem polling; reconexão com backoff). A ação
+   abrir/trancar só aparece como concluída quando o **sensor confirma** (evento
+   `state` via WS); sem confirmação em 15 s, avisa. **Validado no browser
+   (Playwright headless) contra o backend + a tranca real**: login → dashboard →
+   detalhe → *Trancar* confirmado em **1,3 s** → *Abrir* em **2,3 s**, toasts e
+   histórico atualizando ao vivo, tema claro e layout mobile. Fora do escopo por
+   enquanto (sem backend/firmware): gestão de senhas/tempos/reset via `cfg` e
+   códigos de recuperação/reset de senha.
 7. **Endurecimento**: rate-limit, backups do Postgres, observabilidade, OTA do
    firmware.
 
-> Pré-condição do lado do firmware: fechar o cadastro pelo IO22 (ver
-> [../CLAUDE.md](../../CLAUDE.md)) e implementar Wi-Fi + agente MQTT reusando
-> `tranca.h`.
+### Rodar o front-end em desenvolvimento
+
+```bash
+cd web/backend && .venv/bin/uvicorn app.main:app --port 8000   # API (CORS libera :5173)
+cd web/frontend && npm install && npm run dev                  # http://localhost:5173
+```
+
+`frontend/.env.development` aponta `VITE_API_URL` para `http://localhost:8000`;
+em produção o Dockerfile recebe `VITE_API_URL=https://api.<DOMAIN>` (build arg do
+compose). `npm run build` = `tsc -b` + Vite (≈ 270 kB de JS, 82 kB gzip).
+Estrutura: `src/api` (cliente HTTP, tipos, hooks), `src/auth` (sessão),
+`src/realtime` (WebSocket → cache), `src/components/{ui,layout,devices}`,
+`src/pages`, `src/lib` (formatação pt-BR, tema).
+
+> Do lado do firmware, Wi‑Fi + agente MQTT (comandos assinados) já estão
+> implementados e validados na tranca real — ver [../CLAUDE.md](../../CLAUDE.md).
+> Pendências cruzadas: TLS no MQTT (8883 + CA no ESP) e o canal `cfg`
+> (o backend publica, o firmware ainda não consome).

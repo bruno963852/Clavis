@@ -45,6 +45,21 @@ export default {
         sans: "var(--clv-font-sans)",
         mono: "var(--clv-font-mono)",
       },
+      // escala tipografica do design system (12/13/15/18/22/28); `base` (16)
+      // continua o do Tailwind para compatibilidade
+      fontSize: {
+        xs: ["var(--clv-text-xs)", { lineHeight: "1.5" }],
+        sm: ["var(--clv-text-sm)", { lineHeight: "1.5" }],
+        md: ["var(--clv-text-md)", { lineHeight: "1.5" }],
+        lg: ["var(--clv-text-lg)", { lineHeight: "1.4" }],
+        xl: ["var(--clv-text-xl)", { lineHeight: "1.3" }],
+        "2xl": ["var(--clv-text-2xl)", { lineHeight: "1.2" }],
+      },
+      transitionDuration: {
+        fast: "var(--clv-dur-fast)",
+        base: "var(--clv-dur-base)",
+        slow: "var(--clv-dur-slow)",
+      },
       borderRadius: {
         sm: "var(--clv-radius-sm)",
         md: "var(--clv-radius-md)",

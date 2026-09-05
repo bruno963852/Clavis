@@ -336,11 +336,20 @@ Fica pendente (plano em `~/.claude/plans/transient-herding-finch.md`):
 - **Tamper** (`CONFIG_TRANCA_TAMPER_IN_ENABLED`, default n): gancho pronto; ligar
   só após religar o pino 2 com divisor/Schottky.
 
-**Próximo passo:** o controle remoto está fechado na bancada. Em ordem sugerida:
-(1) **TLS no MQTT** (broker 8883 via Traefik + CA no ESP; hoje 1883 em claro na
-LAN de dev); (2) **front-end (fase 6 web)** — API/WS prontos e já alimentados
-pela tranca real; (3) validar o **console BLE no celular** (senha = admin);
-(4) assinar o `cfg`; (5) Fase B (sniff) quando o teclado físico voltar; Fase C.
+**Front-end (fase 6 web, 2026-09-05) — VALIDADO NO BROWSER COM A TRANCA REAL:**
+SPA React/TS/Vite/Tailwind em `web/frontend` (login, dashboard, detalhe, conta;
+tempo real por WebSocket direto no cache; abrir/trancar só "conclui" quando o
+sensor confirma). Teste Playwright headless contra o backend da bancada: trancar
+confirmado em 1,3 s, abrir em 2,3 s, sem erros de console. Detalhes em
+[WEB.md](web/docs/WEB.md). Pendente no front (depende de backend/firmware):
+gestão de senhas/tempos/reset via `cfg`; códigos de recuperação.
+
+**Próximo passo:** o sistema está fechado de ponta a ponta na bancada. Em ordem
+sugerida: (1) **TLS no MQTT** (broker 8883 via Traefik + CA no ESP; hoje 1883 em
+claro na LAN de dev); (2) **canal `cfg` no firmware** (user-add/visit-add/tempos/
+reset via MQTT, assinado) para a UI ganhar a gestão de senhas; (3) validar o
+**console BLE no celular** (senha = admin); (4) Fase B (sniff) quando o teclado
+físico voltar; Fase C; (5) fase 7 web (rate-limit, backups, OTA).
 Provisionar uma tranca: no backend `POST /devices` (devolve `device_id`,
 `mqtt_secret`, `cmd_key` uma vez) e no ESP `wifi`, `mqtt-broker`, `mqtt-cred`,
 `reboot`.
@@ -355,6 +364,7 @@ Provisionar uma tranca: no backend `POST /devices` (devolve `device_id`,
   (broker MQTT + FastAPI + front-end React + Traefik/TLS, em Docker). Stack e
   plano em [WEB.md](web/docs/WEB.md); arquitetura em [ARCHITECTURE.md](ARCHITECTURE.md).
   Firmware: NVS ✅ → Wi‑Fi/provisão ✅ → agente MQTT ✅ (sem TLS ainda) → **TLS
-  8883 + CA** pendente. Back-end: fases 2–5 ✅; front-end (6) pendente.
+  8883 + CA** pendente. Web: fases 2–6 ✅ (back-end + front-end); fase 7
+  (endurecimento) pendente.
 - Ajustes finos de help por comando (ver plano já discutido; o `help` nativo do
   esp_console já lista tudo e faz `help <cmd>`).
