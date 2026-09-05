@@ -1,0 +1,49 @@
+# Config do simulador de trancas. Copie para simulator.toml e ajuste.
+#
+# [broker] = padrao herdado por todas as trancas. Cada [[locks]] pode ter seu
+# proprio [locks.broker] para apontar a outro servidor/porta/TLS.
+
+[broker]
+host = "emqx"          # no docker-compose use "emqx"; local use "localhost"
+port = 1883            # 8883 se TLS
+tls = false
+tls_insecure = false   # true = aceita certificado self-signed (so em dev)
+# ca_cert = "/config/ca.pem"   # CA propria, se houver
+username = ""
+password = ""
+base_topic = "tranca"
+
+[defaults]
+firmware = "sim-1.0"
+op_delay_s = 1.2       # atraso da operacao (simula o assentamento do sensor)
+heartbeat_s = 30       # republica avail p/ manter o last_seen fresco (0 = off)
+
+# --- As trancas. O 'id' precisa estar CADASTRADO no backend (mesmo device_id) ---
+
+[[locks]]
+id = "tranca-fr10-a1b2"
+name = "Entrada principal"
+state = "LOCKED"
+rssi = -52
+
+[[locks]]
+id = "tranca-fr10-c3d4"
+name = "Porta dos fundos"
+state = "UNLOCKED"
+rssi = -61
+
+[[locks]]
+id = "tranca-fr10-e5f6"
+name = "Escritorio"
+state = "LOCKED"
+rssi = -70
+
+# Exemplo de tranca apontando a OUTRO broker (host/porta/TLS proprios):
+# [[locks]]
+# id = "tranca-fr10-9999"
+# name = "Filial"
+# state = "LOCKED"
+#   [locks.broker]
+#   host = "broker.exemplo.com"
+#   port = 8883
+#   tls = true

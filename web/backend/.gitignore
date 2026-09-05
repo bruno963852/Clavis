@@ -1,0 +1,5 @@
+# banco de desenvolvimento (SQLite) e artefatos Python
+*.db
+__pycache__/
+*.pyc
+.venv/

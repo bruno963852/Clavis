@@ -14,6 +14,10 @@ extern "C" {
 
 void ble_console_start(void);
 
+/* Apaga bonds BLE remanescentes no NVS (comando `ble-forget`). Stub vazio
+ * quando o console BLE esta desabilitado. */
+void ble_console_esquecer_bonds(void);
+
 #ifdef __cplusplus
 }
 #endif

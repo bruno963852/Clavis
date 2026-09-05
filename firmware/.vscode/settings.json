@@ -1,5 +1,7 @@
 {
   "idf.currentSetup": "/var/home/brunomartins/.espressif/v6.0.2/esp-idf",
+  "idf.espIdfPath": "/var/home/brunomartins/.espressif/v6.0.2/esp-idf",
+  "idf.toolsPath": "/var/home/brunomartins/.espressif",
   "idf.flashType": "JTAG",
   "idf.openOcdConfigs": [
     "board/esp32c6-builtin.cfg"

@@ -7,3 +7,10 @@ CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+
+# Flash de 4 MB (o C6 Super Mini tem 4 MB) + tabela de particoes propria com app
+# maior: Wi-Fi + MQTT + BLE nao cabem na particao de 1 MB do single-app. NVS e
+# phy_init ficam nos offsets originais (preserva o que ja esta gravado).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

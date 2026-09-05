@@ -15,6 +15,7 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "tranca.h"
+#include "monitor_controller.h"
 
 #define GPIO_BTN       9        /* botao de comando (ativo em baixo) */
 #define DEBOUNCE_MS    30
@@ -44,6 +45,7 @@ static void botao_task(void *arg)
         ulTaskNotifyTake(pdTRUE, 0);                    /* descarta o bounce */
         if (gpio_get_level(GPIO_BTN) != 0) continue;    /* era ruido/soltura */
 
+        monitor_evento(TRANCA_EV_BOTAO, TRANCA_ORIG_BOTAO, 0);
         if (tranca_esta_trancada()) tranca_abrir(SENHA_ABRIR);
         else                        tranca_trancar();
 

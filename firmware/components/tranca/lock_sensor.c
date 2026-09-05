@@ -8,6 +8,8 @@
 
 #include "lock_sensor.h"
 #include "tranca.h"
+#include "lock_events.h"
+#include "lock_keyboard_controller.h"   /* kbd_esp_atuando / kbd_usuario_atividade */
 
 #include <stdio.h>
 #include <assert.h>
@@ -59,6 +61,15 @@ static void sensor_task(void *arg)
         if (agora == estado) continue;
         estado = agora;
         printf("[%8.3f] [sensor] %s\n", t_now(), agora ? "TRANCADA" : "DESTRANCADA");
+
+        /* atribuicao: se o ESP esta no meio de uma operacao, a transicao e dele;
+         * caso contrario foi acao fisica local (teclado/manual) - e ai tambem
+         * arma o cooldown do arbitro (bloqueia a API por uma janela de guarda) */
+        tranca_origem_t origem = kbd_esp_atuando() ? TRANCA_ORIG_ESP : TRANCA_ORIG_TECLADO;
+        tranca_emitir(agora ? TRANCA_EV_TRANCADA : TRANCA_EV_DESTRANCADA, origem, 0);
+        if (origem == TRANCA_ORIG_TECLADO)
+            kbd_usuario_atividade(TRANCA_ORIG_TECLADO);
+
         TaskHandle_t w = s_sensor_waiter;
         if (w) xTaskNotifyGive(w);
     }

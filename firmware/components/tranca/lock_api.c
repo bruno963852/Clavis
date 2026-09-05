@@ -17,6 +17,7 @@
 #include "tranca.h"
 #include "lock_keyboard_controller.h"
 #include "lock_sensor.h"
+#include "lock_events.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -41,9 +42,18 @@
 
 #define TRANCA_TASK_PRIO     10
 
-/* Senha do administrador usada nos fluxos de cadastro/exclusao.
- * TODO: mover para NVS (nunca deixar em codigo em producao). */
-static char g_senha_admin[13] = "1234";
+/* Senha de fabrica do admin da FR10 (manual 7.1) - e o alvo do tranca_reset. */
+#define SENHA_ADMIN_FABRICA "1234"
+
+/* Senha do administrador usada nos fluxos de cadastro/exclusao. O valor de
+ * fabrica aqui e so o fallback do 1o boot; a aplicacao carrega a senha salva do
+ * NVS no boot (via tranca_set_senha_admin) e registra o callback abaixo para
+ * persistir as mudancas. Nada de senha real em producao no codigo. */
+static char g_senha_admin[13] = SENHA_ADMIN_FABRICA;
+
+/* Callback (opcional) chamado quando g_senha_admin muda, para a aplicacao
+ * persistir. NULL = ninguem registrou (ex.: durante a carga do boot). */
+static tranca_senha_admin_cb_t g_senha_admin_cb;
 
 /* --- Fila de comandos + task dona do teclado --- */
 
@@ -53,6 +63,7 @@ typedef enum {
     OP_SET_ADMIN, OP_CAD_USUARIO, OP_CAD_VISITANTE,
     OP_APAGAR_USUARIO, OP_APAGAR_VISITANTE,
     OP_APAGAR_USUARIOS, OP_APAGAR_VISITANTES,
+    OP_RESET,
 } tranca_op_t;
 
 typedef struct {
@@ -181,17 +192,35 @@ static bool op_volume(int passos)
 
 /* --- Cadastro de senhas (usa o botao de cadastro IO22; PORTA ABERTA) --- */
 
-/* Prefixo comum: acorda o teclado -> entra no modo cadastro -> senha admin -> OK.
- * O tamper (IO23) precisa estar levantado ANTES das teclas da matriz: o botao de
- * cadastro nao e tecla da matriz e funciona com o teclado dormindo, mas as
- * teclas digitadas em seguida seriam ignoradas. */
-static void cadastro_prefixo(void)
+/* Garante a pre-condicao dos fluxos de cadastro/exclusao: se o sensor diz
+ * trancada, abre com a senha do admin e espera a confirmacao. O sensor le a
+ * LINGUETA - manter a porta fisicamente aberta continua por conta do usuario,
+ * mas destrancar e o que da para garantir daqui. Roda na task "tranca": chama
+ * op_abrir DIRETO (a API publica enfileiraria e travaria na propria fila). */
+static bool garantir_porta_aberta(void)
 {
+    if (!tranca_esta_trancada()) return true;
+    printf("[tranca] porta trancada - abrindo antes do fluxo de cadastro\n");
+    if (!op_abrir(g_senha_admin)) return false;
+    step_delay();   /* deixa os bipes da abertura passarem antes do cadastro */
+    return true;
+}
+
+/* Prefixo comum: garante porta destrancada -> acorda o teclado -> entra no
+ * modo cadastro -> senha admin -> OK. Retorna false se nao conseguiu abrir
+ * (senha admin errada / teclado suspenso) - o fluxo nao deve prosseguir.
+ * O tamper (IO23) precisa estar levantado ANTES das teclas da matriz: o botao
+ * de cadastro nao e tecla da matriz e funciona com o teclado dormindo, mas as
+ * teclas digitadas em seguida seriam ignoradas. */
+static bool cadastro_prefixo(void)
+{
+    if (!garantir_porta_aberta()) return false;
     kbd_acordar();
     kbd_toggle_cadastro("entrar");
     kbd_digitar(g_senha_admin);
     kbd_press_ok();
     step_delay();
+    return true;
 }
 
 /* Sufixo comum: finaliza o cadastro com OK (passo 7 do manual - "pressione ✓
@@ -212,7 +241,7 @@ static void cadastro_sufixo(void)
 static bool op_set_admin(const char *nova)
 {
     printf("\n=== CADASTRO: alterar senha do ADMIN ===\n");
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("0");
     kbd_digitar(nova); kbd_press_ok();
     kbd_digitar(nova); kbd_press_ok();
@@ -227,7 +256,7 @@ static bool op_set_admin(const char *nova)
 static bool op_cadastrar_usuario(const char *nova)
 {
     printf("\n=== CADASTRO: senha de USUARIO ===\n");
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("1");   /* manual: cadastrar usuario = 1 (o 3 e so na EXCLUSAO) */
     kbd_digitar(nova); kbd_press_ok();
     kbd_digitar(nova); kbd_press_ok();
@@ -241,7 +270,7 @@ static bool op_cadastrar_usuario(const char *nova)
 static bool op_cadastrar_visitante(const char *nova)
 {
     printf("\n=== CADASTRO: senha de VISITANTE ===\n");
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("4");
     kbd_digitar(nova); kbd_press_ok();
     kbd_digitar(nova); kbd_press_ok();
@@ -268,7 +297,7 @@ static void exclusao_sufixo(void)
 static bool op_apagar_usuario(int posicao)
 {
     printf("\n=== EXCLUSAO: usuario posicao %d ===\n", posicao);
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("3");
     char p[2] = { (char)('0' + posicao), 0 };
     kbd_digitar(p);
@@ -282,7 +311,7 @@ static bool op_apagar_usuario(int posicao)
 static bool op_apagar_visitante(int posicao)
 {
     printf("\n=== EXCLUSAO: visitante posicao %d ===\n", posicao);
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("6");
     char p[2] = { (char)('0' + posicao), 0 };
     kbd_digitar(p);
@@ -297,7 +326,7 @@ static bool op_apagar_visitante(int posicao)
 static bool op_apagar_usuarios_todos(void)
 {
     printf("\n=== EXCLUSAO: TODOS os usuarios ===\n");
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("3");
     vTaskDelay(pdMS_TO_TICKS(MENU_SETTLE_MS));  /* deixa o bipe do menu passar */
     kbd_hold_cfg(HOLD_CFG_5S_MS);   /* o hold JA e o ultimo passo */
@@ -310,13 +339,33 @@ static bool op_apagar_usuarios_todos(void)
 static bool op_apagar_visitantes_todos(void)
 {
     printf("\n=== EXCLUSAO: TODOS os visitantes ===\n");
-    cadastro_prefixo();
+    if (!cadastro_prefixo()) return false;
     kbd_digitar("6");
     vTaskDelay(pdMS_TO_TICKS(MENU_SETTLE_MS));  /* deixa o bipe do menu passar */
     kbd_hold_cfg(HOLD_CFG_5S_MS);   /* o hold JA e o ultimo passo */
     exclusao_sufixo();
     printf("=== visitantes apagados ===\n");
     return true;
+}
+
+/* --- Reset ao estado inicial conhecido (PORTA ABERTA) ------------------ */
+
+/* Garante o estado de fabrica logico: admin = "1234" e zero senhas de
+ * usuario/visitante. A troca de senha do admin (fluxo com risco de lockout se
+ * a tranca recusar em silencio) so e digitada quando a senha registrada JA nao
+ * e a de fabrica - se ja for "1234", pula direto para as exclusoes. Roda como
+ * uma unica operacao na task "tranca", entao nenhum outro comando se intercala. */
+static bool op_reset(void)
+{
+    printf("\n=== RESET: estado inicial (admin %s, sem usuarios/visitantes) ===\n",
+           SENHA_ADMIN_FABRICA);
+    bool ok = true;
+    if (strcmp(g_senha_admin, SENHA_ADMIN_FABRICA) != 0)
+        ok = op_set_admin(SENHA_ADMIN_FABRICA) && ok;
+    ok = op_apagar_usuarios_todos() && ok;
+    ok = op_apagar_visitantes_todos() && ok;
+    printf("=== reset %s ===\n", ok ? "concluido" : "FALHOU");
+    return ok;
 }
 
 /* ===================================================================== */
@@ -341,6 +390,7 @@ static bool executar(const tranca_cmd_t *c)
     case OP_APAGAR_VISITANTE:   return op_apagar_visitante(c->arg);
     case OP_APAGAR_USUARIOS:    return op_apagar_usuarios_todos();
     case OP_APAGAR_VISITANTES:  return op_apagar_visitantes_todos();
+    case OP_RESET:              return op_reset();
     }
     return false;
 }
@@ -353,7 +403,41 @@ static void tranca_task(void *arg)
     tranca_cmd_t cmd;
     for (;;) {
         xQueueReceive(s_cmd_queue, &cmd, portMAX_DELAY);
+
+        /* re-checa a ocupacao AQUI: o comando pode ter passado o gate de
+         * enfileiramento e so agora chegar a vez dele, com o usuario tendo
+         * comecado a operar nesse meio-tempo. Nao injeta em cima do usuario. */
+        if (kbd_ocupado()) {
+            printf("[tranca] recusado na execucao: usuario operando o teclado\n");
+            tranca_emitir(TRANCA_EV_OPERACAO, TRANCA_ORIG_ESP, TRANCA_OCUPADA);
+            if (cmd.ok)   *cmd.ok = false;
+            if (cmd.done) xSemaphoreGive(cmd.done);
+            continue;
+        }
+
+        /* marca ESP_ATUANDO em volta da sequencia: a task "sensor" usa isso para
+         * atribuir a transicao ao ESP (e nao ao usuario) e nao armar o cooldown;
+         * o sniff (fase B) usa para sinalizar colisao em vez de decodificar */
+        kbd_colisao_reset();
+        kbd_esp_inicio();
         bool ok = executar(&cmd);
+        kbd_esp_fim();
+
+        tranca_status_t st;
+        if (kbd_colisao()) {
+            /* usuario mexeu no meio da injecao: press_key parou de injetar
+             * (poison). Nao da para "consertar" o menu as cegas - leva a FR10 a
+             * um estado conhecido (dorme + aguarda o menu expirar sozinho) e
+             * reporta ABORTADA. O usuario tem prioridade (esta na porta). */
+            kbd_dormir();
+            vTaskDelay(pdMS_TO_TICKS(CONFIRM_TIMEOUT_MS));
+            ok = false;
+            st = TRANCA_ABORTADA;
+            printf("[tranca] operacao ABORTADA por colisao com o usuario no teclado\n");
+        } else {
+            st = ok ? TRANCA_OK : TRANCA_FALHOU;
+        }
+        tranca_emitir(TRANCA_EV_OPERACAO, TRANCA_ORIG_ESP, st);
         if (cmd.ok)   *cmd.ok = ok;
         if (cmd.done) xSemaphoreGive(cmd.done);
     }
@@ -365,6 +449,15 @@ static void tranca_task(void *arg)
 static bool enviar_e_esperar(tranca_op_t op, const char *senha, int arg)
 {
     if (s_cmd_queue == NULL) return false;   /* tranca_init nao chamado */
+
+    /* arbitragem: recusa na hora se o usuario esta operando o teclado (ou dentro
+     * do cooldown) - nao enfileira nem espera. Vale para TODAS as fontes, pois
+     * todas passam por aqui (console USB, BLE, botao, MQTT futuro). */
+    if (kbd_ocupado()) {
+        printf("[tranca] recusado: usuario operando o teclado (aguarde)\n");
+        tranca_emitir(TRANCA_EV_COMANDO_RECUSADO, TRANCA_ORIG_TECLADO, (int32_t)op);
+        return false;
+    }
 
     bool ok = false;
     tranca_cmd_t cmd = { .op = op, .arg = arg, .ok = &ok };
@@ -391,17 +484,41 @@ static bool enviar_e_esperar(tranca_op_t op, const char *senha, int arg)
 
 /* Registra no firmware a senha ATUAL do admin (nao altera nada na tranca; ver
  * tranca.h). Escrita direta, sem fila: e so uma copia local usada pelas
- * sequencias de cadastro. */
+ * sequencias de cadastro. Se ha callback de persistencia, avisa a aplicacao
+ * para gravar a nova senha no NVS. */
 void tranca_set_senha_admin(const char *senha)
 {
     strncpy(g_senha_admin, senha, sizeof(g_senha_admin) - 1);
     g_senha_admin[sizeof(g_senha_admin) - 1] = 0;
+    if (g_senha_admin_cb) g_senha_admin_cb(g_senha_admin);
 }
+
+/* Registra o callback de persistencia da senha do admin (ver tranca.h). Um so;
+ * NULL desliga. Registrar apos carregar a senha salva no boot. */
+void tranca_senha_admin_persistir_registrar(tranca_senha_admin_cb_t cb)
+{
+    g_senha_admin_cb = cb;
+}
+
+/* Confere uma senha contra a do admin registrada, sem expo-la (ver tranca.h). */
+bool tranca_senha_admin_confere(const char *senha)
+{
+    return senha != NULL && strcmp(senha, g_senha_admin) == 0;
+}
+
+/* Consulta do arbitro (ver tranca.h): a API deve recusar agora? */
+bool tranca_ocupada(void) { return kbd_ocupado(); }
+
+/* Ferramenta de captura B1 (ver tranca.h): delega ao dono da matriz. */
+void tranca_sniff_captura(int segundos) { kbd_captura(segundos); }
 
 bool tranca_abrir(const char *senha)            { return enviar_e_esperar(OP_ABRIR,      senha, 0); }
 bool tranca_abrir_silenciosa(const char *senha) { return enviar_e_esperar(OP_ABRIR_SIL,  senha, 0); }
 bool tranca_abrir_antifurto(const char *senha)  { return enviar_e_esperar(OP_ABRIR_ANTI, senha, 0); }
 bool tranca_trancar(void)                       { return enviar_e_esperar(OP_TRANCAR,    NULL,  0); }
+/* Abertura com a senha do admin registrada (ver tranca.h): o comando copia a
+ * senha para a fila, entao g_senha_admin nao vaza para fora do componente. */
+bool tranca_abrir_admin(void)                   { return enviar_e_esperar(OP_ABRIR, g_senha_admin, 0); }
 
 void tranca_travamento_auto(bool ativar, const char *senha)
 {
@@ -416,6 +533,7 @@ void tranca_apagar_usuario(int posicao)      { enviar_e_esperar(OP_APAGAR_USUARI
 void tranca_apagar_visitante(int posicao)    { enviar_e_esperar(OP_APAGAR_VISITANTE, NULL, posicao); }
 void tranca_apagar_usuarios_todos(void)      { enviar_e_esperar(OP_APAGAR_USUARIOS,   NULL, 0); }
 void tranca_apagar_visitantes_todos(void)    { enviar_e_esperar(OP_APAGAR_VISITANTES, NULL, 0); }
+bool tranca_reset(void)                      { return enviar_e_esperar(OP_RESET, NULL, 0); }
 
 /* ===================================================================== */
 /*  Inicializacao                                                         */

@@ -112,7 +112,7 @@ Sinais de controle adicionados pelo ESP (não fazem parte da matriz):
 
 | Sinal | Função | GPIO ESP32-C6 | Obs |
 |-------|--------|---------------|-----|
-| Tamper/tampa do teclado (simulado) | Acorda/acende o teclado | IO23 | saída, dirigido em 3.3 V (resistor série ~1k) |
+| Tamper/tampa do teclado (simulado) | Acorda/acende o teclado | IO23 | saída, dirigido em 3.3 V (resistor série ~1k). **Obrigatório para qualquer digitação** (ver Notas) |
 | Botão de cadastro (compartimento de pilhas) | Entra em modo de cadastro / acende o teclado | IO22 | saída (pulso) simula o aperto |
 | **Sensor de lingueta (feedback real)** | **Nível ALTO quando a lingueta está totalmente fechada (porta trancada)** | **IO21** | **entrada**; permite detectar trancada × destrancada |
 | Botão físico de comando (protótipo) | Aciona abrir/fechar | IO9 | entrada, ativo em baixo |
@@ -125,8 +125,15 @@ Alimentação: rail `d` (5.86 V) → pino `5V` da Super Mini (ver seção acima)
 - `3`→IO16 e `4`→IO17 são o **UART0** (U0TXD/U0RXD) do chip. Como o console vai
   pelo USB nativo (GPIO12/13), costuma funcionar; mas o ROM usa esse UART no
   boot. Se a coluna nesses pinos ficar instável, trocar para outro GPIO livre.
-- **Tamper (pino 2) está desconectado.** Para religar, usar resistor em série
-  (~1k–10k) por causa dos 3.86 V.
+- **IO23 (tamper/tampa) é OBRIGATÓRIO para a FR10 aceitar teclas** — confirmado
+  na bancada (2026-09-05). Com IO23 desligado, o `acordar_teclado()` não desperta
+  a fechadura e as teclas injetadas são aceitas só de forma intermitente (sintoma
+  típico: `abrir` falha na 1ª tentativa e vai na 2ª). Vale para **todos** os
+  fluxos (abrir/trancar/cadastro), não só cadastro. Se as digitações ficarem
+  instáveis, o 1º suspeito é a fiação do IO23 (não a alimentação).
+- **Tamper de ENTRADA (pino 2) está desconectado.** Para religar, usar resistor
+  em série (~1k–10k) por causa dos 3.86 V. (Não confundir com o IO23, que é a
+  SAÍDA que simula a tampa.)
 - Header da Super Mini expõe GPIO 0,1,2,3,4,5,6,7,8,9,12,13,14,15,18,19,20,21,
   22,23. (Confirmar no silk da sua placa se IO16/IO17 estão presentes — variam
   entre versões.)
@@ -139,3 +146,14 @@ Alimentação: rail `d` (5.86 V) → pino `5V` da Super Mini (ver seção acima)
 - [ ] Verificar qual família é varrida (colunas dirigidas x linhas lidas) com
       osciloscópio/lógica, para saber onde e como injetar.
 - [ ] Definir o ponto de injeção do ESP32 na matriz (curto linha↔coluna).
+
+## Caracterização da varredura para o sniffing (a preencher — fase B1)
+
+O firmware tem o comando de console **`sniff-cap [seg]`** que captura as bordas
+cruas de todas as colunas/linhas e despeja `(gpio, nível, tempo_us)`. Rodar com
+o ESP ocioso, digitar teclas conhecidas no teclado físico e colar os achados
+aqui: taxa de varredura, largura do pulso de coluna, e a polaridade real de
+"linha acompanha a coluda da tecla" (o decodificador em `lock_keyboard_controller.c`
+assume o modelo verbal desta doc — ajustar `SNIFF_DEDUP_MS` e a lógica de
+identificação de coluna conforme o que a captura mostrar). Só depois disso ligar
+`CONFIG_TRANCA_MATRIX_SNIFF`.

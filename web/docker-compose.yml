@@ -40,6 +40,9 @@ services:
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD}
     volumes:
       - emqx_data:/opt/emqx/data
+      # authn/authz HTTP dos devices (fase 4): chama os hooks do backend.
+      # Ajuste o x-hook-token no arquivo p/ casar com MQTT_HOOK_TOKEN do .env.
+      - ./emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
     networks: [edge, internal]
     labels:
       - traefik.enable=true
@@ -100,6 +103,21 @@ services:
       - traefik.http.routers.app.entrypoints=websecure
       - traefik.http.routers.app.tls.certresolver=le
       - traefik.http.services.app.loadbalancer.server.port=80
+
+  # Simulador de trancas (opcional): sobe com `docker compose --profile sim up`.
+  # Le web/simulator/simulator.toml; publica como N trancas no emqx interno.
+  simulator:
+    build: ./simulator
+    restart: unless-stopped
+    profiles: [sim]
+    environment:
+      SIMULATOR_CONFIG: /config/simulator.toml
+    volumes:
+      - ./simulator/simulator.toml:/config/simulator.toml:ro
+    depends_on:
+      emqx:
+        condition: service_started
+    networks: [internal]
 
 volumes:
   traefik_acme:

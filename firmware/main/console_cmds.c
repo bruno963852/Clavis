@@ -20,6 +20,14 @@
 #include "argtable3/argtable3.h"
 #include "tranca.h"
 #include "nvs_controller.h"
+#include "monitor_controller.h"
+#include "ble_console_controller.h"   /* ble_console_esquecer_bonds (comando ble-forget) */
+#include "wifi_controller.h"          /* estado da rede (comando provisao)              */
+#include "mqtt_agent.h"               /* estado do agente (comando provisao)            */
+#include "cmd_verify.h"               /* autoteste do anti-replay (comando hmac-test)   */
+#include "esp_system.h"               /* esp_restart (comando reboot)                   */
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define SENHA_ABRIR_DEFAULT "1234"
 
@@ -48,10 +56,28 @@ static void print_resultado(const char *acao, bool ok)
 /*  estado / trancar / *-del-all  (sem argumentos)                        */
 /* ===================================================================== */
 
-/* `estado`: leitura instantanea do sensor de lingueta. */
+/* `estado`: leitura instantanea do sensor de lingueta + arbitro. */
 static int cmd_estado(int argc, char **argv)
 {
     printf(">> porta: %s\n", tranca_esta_trancada() ? "TRANCADA" : "DESTRANCADA");
+    if (tranca_ocupada())
+        printf(">> teclado: OCUPADO (usuario operando; comandos recusados)\n");
+    return 0;
+}
+
+/* `eventos`: despeja o ring buffer do monitor (acoes locais + do ESP). */
+static int cmd_eventos(int argc, char **argv)
+{
+    monitor_dump();
+    return 0;
+}
+
+/* `sniff-cap [seg]`: captura bordas cruas da matriz p/ caracterizar a varredura
+ * (fase B1). Le argv direto (arg opcional). */
+static int cmd_sniff_cap(int argc, char **argv)
+{
+    int seg = (argc >= 2) ? atoi(argv[1]) : 3;
+    tranca_sniff_captura(seg);
     return 0;
 }
 
@@ -138,6 +164,22 @@ static int cmd_selftest(int argc, char **argv)
     int falhas = tranca_selftest(s);
     printf(">> selftest: %s (%d falha(s))\n", falhas == 0 ? "OK" : "FALHOU", falhas);
     return falhas == 0 ? 0 : 1;
+}
+
+static senha_arg_t reset_args;
+
+/* `reset <senha_admin>`: DESTRUTIVO - volta a tranca ao estado inicial
+ * conhecido (admin 1234, zero usuarios/visitantes; porta aberta). A senha e
+ * argumento obrigatorio para nao rodar por engano, como no selftest. */
+static int cmd_reset(int argc, char **argv)
+{
+    if (parse_ou_erro((void **)&reset_args, reset_args.end, argc, argv)) return 1;
+    const char *s = reset_args.senha->sval[0];
+    printf("\n*** ATENCAO: o reset volta a senha do admin para 1234 e APAGA todas\n");
+    printf("*** as senhas de usuario/visitante. Exige a PORTA ABERTA.\n");
+    tranca_set_senha_admin(s);
+    print_resultado("reset", tranca_reset());
+    return 0;
 }
 
 static senha_arg_t admin_set_args;
@@ -270,6 +312,112 @@ static int cmd_tempo(int argc, char **argv)
 }
 
 /* ===================================================================== */
+/*  ble-forget  -  apaga bonds BLE antigos (transicao do esquema com PIN)  */
+/* ===================================================================== */
+
+#if CONFIG_TRANCA_BLE_CONSOLE
+
+/* `ble-forget`: apaga bonds BLE remanescentes. Sem pareamento por PIN, mas o
+ * celular pode ter guardado uma chave de um esquema anterior e insistir em
+ * cifrar com ela; limpar aqui (e esquecer o dispositivo no Android) resolve. O
+ * console BLE autentica pela SENHA DO ADMIN (digitada como 1a linha), nao ha
+ * senha BLE separada. */
+static int cmd_ble_forget(int argc, char **argv)
+{
+    ble_console_esquecer_bonds();
+    return 0;
+}
+
+#endif  /* CONFIG_TRANCA_BLE_CONSOLE */
+
+/* ===================================================================== */
+/*  reboot / provisao remota (Wi-Fi + MQTT) / hmac-test                   */
+/* ===================================================================== */
+
+/* `reboot`: reinicia o ESP (aplica provisao nova de Wi-Fi/MQTT). Pequena pausa
+ * para a resposta chegar ao console/BLE antes do reset. */
+static int cmd_reboot(int argc, char **argv)
+{
+    printf(">> reiniciando...\n");
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    esp_restart();
+    return 0;
+}
+
+#if CONFIG_TRANCA_MQTT_AGENT
+
+/* `wifi <ssid> [senha]`: grava as credenciais no NVS. Sem argtable: a senha e
+ * opcional (rede aberta) e o argtable trataria '-' como opcao. */
+static int cmd_wifi(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) { printf("uso: wifi <ssid> [senha]\n"); return 1; }
+    esp_err_t err = nvs_controller_wifi_salvar(argv[1], argc == 3 ? argv[2] : "");
+    if (err == ESP_ERR_INVALID_ARG) { printf("ssid 1..32 chars; senha ate 64\n"); return 1; }
+    if (err != ESP_OK) { printf("erro no NVS: %s\n", esp_err_to_name(err)); return 1; }
+    printf(">> Wi-Fi salvo (ssid '%s'%s). Rode `reboot` para aplicar.\n",
+           argv[1], argc == 3 ? "" : ", rede aberta");
+    return 0;
+}
+
+/* `mqtt-broker <host> [porta]`: grava host/porta do broker no NVS. */
+static int cmd_mqtt_broker(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) { printf("uso: mqtt-broker <host> [porta=1883]\n"); return 1; }
+    long porta = 1883;
+    if (argc == 3) {
+        char *fim;
+        porta = strtol(argv[2], &fim, 10);
+        if (*fim != 0 || porta < 1 || porta > 65535) { printf("porta invalida\n"); return 1; }
+    }
+    esp_err_t err = nvs_controller_mqtt_broker_salvar(argv[1], (uint16_t)porta);
+    if (err != ESP_OK) { printf("erro: %s\n", esp_err_to_name(err)); return 1; }
+    printf(">> broker salvo: %s:%ld. Rode `reboot` para aplicar.\n", argv[1], porta);
+    return 0;
+}
+
+/* `mqtt-cred <device_id> <mqtt_secret> <cmd_key>`: grava as credenciais do device
+ * (as tres exibidas UMA vez pelo back-end ao cadastrar). Nao ecoa os segredos. */
+static int cmd_mqtt_cred(int argc, char **argv)
+{
+    if (argc != 4) { printf("uso: mqtt-cred <device_id> <mqtt_secret> <cmd_key>\n"); return 1; }
+    esp_err_t err = nvs_controller_mqtt_cred_salvar(argv[1], argv[2], argv[3]);
+    if (err == ESP_ERR_INVALID_ARG) { printf("tamanhos invalidos (id/segredo ate 63, cmd_key ate 79)\n"); return 1; }
+    if (err != ESP_OK) { printf("erro no NVS: %s\n", esp_err_to_name(err)); return 1; }
+    printf(">> credenciais do device '%s' salvas (segredos nao exibidos). Rode `reboot`.\n", argv[1]);
+    return 0;
+}
+
+/* `provisao`: o que esta configurado (SEM segredos) + estado de rede/hora/MQTT. */
+static int cmd_provisao(int argc, char **argv)
+{
+    char ssid[33], senha[65], host[64], devid[64], seg[64], key[80];
+    uint16_t porta = 0;
+    bool w = nvs_controller_wifi_get(ssid, sizeof ssid, senha, sizeof senha);
+    bool b = nvs_controller_mqtt_broker_get(host, sizeof host, &porta);
+    bool c = nvs_controller_mqtt_cred_get(devid, sizeof devid, seg, sizeof seg, key, sizeof key);
+    printf(">> wifi:    %s%s\n", w ? ssid : "(nao provisionado)",
+           (w && !senha[0]) ? " (rede aberta)" : "");
+    if (b) printf(">> broker:  %s:%u\n", host, (unsigned)porta);
+    else   printf(">> broker:  (nao provisionado)\n");
+    printf(">> device:  %s | segredo mqtt: %s | cmd_key: %s\n",
+           c ? devid : "(nao provisionado)", c ? "ok" : "-", c ? "ok" : "-");
+    printf(">> rede:    %s | hora: %s | mqtt: %s\n",
+           wifi_conectado() ? "conectado" : (wifi_iniciado() ? "sem IP" : "dormente"),
+           wifi_hora_sincronizada() ? "sincronizada" : "NAO sincronizada",
+           mqtt_agent_conectado() ? "conectado" : "desconectado");
+    return 0;
+}
+
+/* `hmac-test`: autoteste do anti-replay (ver cmd_verify_selftest). */
+static int cmd_hmac_test(int argc, char **argv)
+{
+    return cmd_verify_selftest() ? 0 : 1;
+}
+
+#endif  /* CONFIG_TRANCA_MQTT_AGENT */
+
+/* ===================================================================== */
 /*  user-del <1-4> / visit-del <1-4>                                      */
 /* ===================================================================== */
 
@@ -326,6 +474,8 @@ static void registrar_comandos(void)
 {
     /* sem argumentos */
     reg_simples("estado", "Mostra se a porta esta trancada/destrancada", cmd_estado);
+    reg_simples("eventos", "Lista os ultimos eventos monitorados (acoes locais e do ESP)", cmd_eventos);
+    reg_simples("sniff-cap", "Captura bordas da matriz p/ caracterizar a varredura: sniff-cap [seg]", cmd_sniff_cap);
     reg_simples("trancar", "Tranca a porta (confirma pelo sensor)", cmd_trancar);
     reg_simples("user-del-all", "Apaga TODAS as senhas de usuario", cmd_user_del_all);
     reg_simples("visit-del-all", "Apaga TODAS as senhas de visitante", cmd_visit_del_all);
@@ -339,6 +489,7 @@ static void registrar_comandos(void)
     reg_senha("user-add",    "Cadastra senha de usuario (porta aberta) <senha>",   cmd_user_add,    &user_add_args,    false);
     reg_senha("visit-add",   "Cadastra senha de visitante (porta aberta) <senha>", cmd_visit_add,   &visit_add_args,   false);
     reg_senha("selftest",    "Testa as funcoes pelo sensor (DESTRUTIVO: apaga usuarios/visitantes; porta aberta) <senha_admin>", cmd_selftest, &selftest_args, false);
+    reg_senha("reset",       "Estado inicial: admin volta a 1234 e apaga usuarios/visitantes (DESTRUTIVO; porta aberta) <senha_admin>", cmd_reset, &reset_args, false);
 
     /* travauto */
     travauto_args.estado = arg_str1(NULL, NULL, "<on|off>", "ativar/desativar");
@@ -354,6 +505,23 @@ static void registrar_comandos(void)
 
     /* tempos das sequencias (persistem no NVS) */
     reg_simples("tempo", "Mostra/ajusta os tempos das sequencias: tempo [nome] [ms|default]", cmd_tempo);
+
+#if CONFIG_TRANCA_BLE_CONSOLE
+    /* limpeza de bonds BLE antigos (o console BLE autentica pela senha do admin) */
+    reg_simples("ble-forget", "Apaga bonds BLE antigos (use se o celular insistir em cifrar)", cmd_ble_forget);
+#endif
+
+    /* reinicia o ESP (aplica provisao nova) - sempre disponivel */
+    reg_simples("reboot", "Reinicia o ESP (aplica provisao de Wi-Fi/MQTT)", cmd_reboot);
+
+#if CONFIG_TRANCA_MQTT_AGENT
+    /* provisao do agente remoto (Wi-Fi + broker + credenciais do device; NVS) */
+    reg_simples("wifi",        "Provisiona Wi-Fi (NVS): wifi <ssid> [senha]; depois reboot", cmd_wifi);
+    reg_simples("mqtt-broker", "Provisiona o broker (NVS): mqtt-broker <host> [porta=1883]", cmd_mqtt_broker);
+    reg_simples("mqtt-cred",   "Provisiona o device (NVS): mqtt-cred <device_id> <mqtt_secret> <cmd_key>", cmd_mqtt_cred);
+    reg_simples("provisao",    "Mostra a provisao remota (sem segredos) e o estado rede/hora/MQTT", cmd_provisao);
+    reg_simples("hmac-test",   "Autoteste do anti-replay (HMAC vs backend + logica)", cmd_hmac_test);
+#endif
 
     /* user-del / visit-del */
     user_del_args.pos = arg_int1(NULL, NULL, "<1-4>", "posicao da senha");

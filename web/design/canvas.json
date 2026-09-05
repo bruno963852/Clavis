@@ -1,0 +1,16 @@
+{
+  "artboards": [
+    { "file": "Login.dc.html",  "title": "Login",             "x": 0,    "y": 0,    "w": 1440, "h": 900 },
+    { "file": "Main.dc.html",   "title": "Dashboard",         "x": 1560, "y": 0,    "w": 1440, "h": 900 },
+    { "file": "Tranca.dc.html", "title": "Detalhe da tranca", "x": 3120, "y": 0,    "w": 1440, "h": 900 },
+    { "file": "Conta.dc.html",  "title": "Conta",             "x": 0,    "y": 1060, "w": 1440, "h": 900 },
+    { "file": "Modais.dc.html", "title": "Adicionar / Remover tranca", "x": 1560, "y": 1060, "w": 1240, "h": 720 },
+    { "file": "Reset.dc.html",  "title": "Reset de senha",    "x": 3120, "y": 1060, "w": 1440, "h": 900 }
+  ],
+  "annotations": [
+    { "id": "nota-fluxo",  "x": 0,    "y": -280, "w": 420, "text": "FLUXO\nLogin → Trancas (dashboard) → Detalhe da tranca.\nAdicionar/remover tranca = modais sobre o dashboard/detalhe.\nConta: dados do admin, senha e códigos de recuperação.\nReset sem e-mail: código de recuperação; fallback = CLI no servidor (re-seed pelo .env)." },
+    { "id": "nota-auth",   "x": 1560, "y": -280, "w": 420, "text": "AUTH (multi-admin ready)\nTabela users desde o dia 1 (id, username, hash, papel).\nAdmin inicial: seed do .env no 1º boot.\nSessão: JWT em cookie httpOnly; rate-limit no login.\nSingle-tenant hoje; papel \"proprietário\" já previsto para convites futuros." },
+    { "id": "nota-status", "x": 3120, "y": -280, "w": 420, "text": "STATUS (semântica fixa do design system)\nVerde = trancada · Âmbar = destrancada\nVermelho = alarme/erro · Ardósia = offline\nÍndigo = marca e ações, nunca status.\nCor nunca sozinha: sempre ícone + rótulo." }
+  ],
+  "launch": { "view": "canvas" }
+}

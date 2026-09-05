@@ -61,7 +61,18 @@ O back-end consome `state`/`evt`/`cfg/res`, persiste no Postgres e faz
 - **Admin**: JWT, senha com argon2, só HTTPS, rate-limit no login.
 - **Comando `abrir` com anti-replay**: back-end assina o payload (HMAC + nonce +
   timestamp) com a chave da tranca; o ESP verifica antes de acionar. Broker/DB
-  comprometido não abre portas sozinho.
+  comprometido não abre portas sozinho. Envelope em `tranca/{ID}/set` (JSON):
+  `{"cmd":"UNLOCK","ts":<unix>,"nonce":"<hex>","sig":"<hmac_sha256_hex>"}`, onde
+  `sig = HMAC-SHA256(cmd_key, "device_id\ncmd\nts\nnonce")` — incluir o
+  `device_id` amarra a assinatura àquela tranca. O ESP recusa `ts` fora de ±30 s
+  e `nonce` já visto (cache curto, só cobre a janela). A `cmd_key` (256 bits) é
+  provisionada por tranca: gerada no cadastro (exibida 1x), guardada no back-end
+  e no NVS do ESP; rotacionável por `POST /devices/{id}/rotate-cmd-key`. **Lado
+  ESP implementado** em `firmware/main/cmd_verify.c` (HMAC via PSA Crypto, janela
+  ±30 s, cache de 32 nonces, recusa relógio não sincronizado); o comando
+  `hmac-test` confere o HMAC on-device contra o vetor do `signing.py`. **Validado
+  de ponta a ponta na tranca real** (2026-09-05): comando assinado pelo back-end
+  → EMQX → ESP verifica → motor → sensor → estado de volta ao back-end.
 - **Auditoria**: toda abertura/tentativa/erro no Postgres (quem, quando, origem).
 - **Segredos** via `.env`/secrets, nunca no código.
 

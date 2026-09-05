@@ -90,12 +90,54 @@ o Traefik emite os certificados automaticamente.
 
 1. **Esqueleto/infra**: docker-compose com Traefik+EMQX+Postgres+backend+frontend
    subindo (healthchecks, TLS de dev). *(scaffold já neste diretório)*
-2. **Back-end base**: modelos (Device/Event/User), migrações, auth JWT, CRUD de
-   dispositivos.
-3. **Ponte MQTT**: `aiomqtt` consome `state/evt`, grava no DB, faz broadcast WS;
-   endpoints REST `POST /devices/{id}/lock|unlock` publicam em `set`.
-4. **Auth de device no EMQX**: hook HTTP → `/internal/mqtt/auth` + ACL por device.
-5. **Anti-replay do abrir** (HMAC/nonce) + auditoria completa.
+2. **Back-end base** ✅ (2026-08-27): modelos (User/Device/LockEvent), auth JWT
+   (argon2), CRUD de dispositivos + eventos, seed do admin (papel `owner`) no 1º
+   boot. Multi-admin ready (`/auth/admins`). Dev roda em **SQLite** sem Postgres
+   (`DATABASE_URL` default `sqlite+aiosqlite`); o compose sobrepõe para Postgres.
+   Migrações Alembic ficam para produção (hoje `create_all` no boot). Testado de
+   ponta a ponta via TestClient. Comandos (lock/unlock/cfg) dependem da ponte
+   MQTT (fase 3).
+3. **Ponte MQTT** ✅ (2026-08-27): `aiomqtt` (conta de serviço) assina
+   `tranca/+/avail|state|evt|cfg/res`, atualiza o estado de runtime do device +
+   grava `LockEvent`, e faz **broadcast WebSocket** (`/ws?token=`). Endpoints
+   `POST /devices/{id}/lock|unlock` publicam em `set`; `POST /devices/{id}/cfg`
+   em `cfg/set`. Loop de reconexão: sem broker (dev) a API segue de pé e a ponte
+   tenta de novo; comando sem broker → 503. `process_message` testado
+   isoladamente (persistência + broadcast). Anti-replay do abrir = fase 5.
+4. **Auth de device no EMQX** ✅ (2026-09-05): hooks HTTP no backend
+   (`app/api/mqtt_hook.py`) — `POST /internal/mqtt/auth` (authn: `device_id` +
+   segredo MQTT conferido contra o hash) e `POST /internal/mqtt/acl` (authz:
+   device só acessa `tranca/{device_id}/#`; a conta de serviço da ponte é
+   superuser). Protegidos por `MQTT_HOOK_TOKEN` (header `X-Hook-Token`),
+   **fail-closed**: token ausente/errado → 403 (nega). O EMQX é apontado para
+   eles por `emqx/emqx.conf` (montado no serviço EMQX). Backend **testado via
+   TestClient** (`tests/test_mqtt_hook.py`, 12 casos) e o conjunto **validado de
+   ponta a ponta contra um `emqx/emqx:5.8.6` real** (2026-09-05): segredo certo
+   conecta; errado/inexistente → `Not authorized`; conta de serviço = superuser;
+   ACL nega subscribe fora de `tranca/{id}/#` **inclusive por wildcard**
+   (`tranca/+/set` → SUBACK `0x87`). Achado e corrigido nessa validação: o
+   `emqx.conf` montado SOBRE o da imagem precisa manter os blocos
+   `node`/`cluster`/`dashboard` — `node.cookie`/`node.data_dir` são obrigatórios
+   sem default; sem eles o EMQX nem sobe (`required_field node.cookie`). O
+   `x-hook-token` no `emqx.conf` **tem que ser igual** ao `MQTT_HOOK_TOKEN` do
+   `.env`. Ao testar ACL: no MQTT v5 um subscribe negado **não é exceção** — vem
+   como SUBACK reason `0x87`; publish negado é descartado em silêncio
+   (`deny_action = ignore`, default).
+5. **Anti-replay do abrir** ✅ (2026-09-05, lado back-end): cada tranca ganha uma
+   `cmd_key` (256 bits) no cadastro (exibida 1x, com o segredo MQTT; guardada em
+   claro pois HMAC é simétrico — ver `models.py`). `lock`/`unlock` vão ASSINADOS
+   (`app/signing.py`): envelope JSON `{cmd, ts, nonce, sig}` com
+   `sig = HMAC-SHA256(cmd_key, device_id\ncmd\nts\nnonce)` publicado em `set`;
+   auditoria registra o `nonce`. Device sem chave → 409 (fail-closed, não envia
+   comando não assinado); `POST /devices/{id}/rotate-cmd-key` rotaciona.
+   **Testado via TestClient** (`test_signing.py` + `test_commands.py`). Lado
+   firmware **implementado** (2026-09-05): `firmware/main/cmd_verify.c` (HMAC via
+   PSA + janela ±30 s + cache de nonce); o `hmac-test` on-device bate **byte a
+   byte** com o `signing.py`, e a cadeia host (API → assinatura → EMQX → assinante
+   com as credenciais reais do device → `verify`) foi validada sem o ESP e, em
+   seguida, **de ponta a ponta na tranca real** (2026-09-05: `POST /lock` →
+   LOCKED em 1,5 s; `POST /unlock` → UNLOCKED em 2,5 s; HMAC verificado no ESP
+   em 7 ms). cfg ainda vai em claro (assinar quando o firmware consumir).
 6. **Front-end**: login, lista de trancas com estado em tempo real, ações
    (abrir/trancar), tela de cadastro de usuários, histórico de eventos.
 7. **Endurecimento**: rate-limit, backups do Postgres, observabilidade, OTA do

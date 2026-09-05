@@ -1,0 +1,6 @@
+## Dependencias via component manager (o IDF 6 moveu estes para o registry).
+## cJSON: parse do envelope JSON assinado dos comandos MQTT (cmd_verify.c).
+## mqtt (esp-mqtt): cliente MQTT do agente (mqtt_agent.c).
+dependencies:
+  espressif/cjson: "^1.7"
+  espressif/mqtt: "*"

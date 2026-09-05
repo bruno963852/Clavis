@@ -18,18 +18,47 @@ config TRANCA_BLE_CONSOLE
     help
       Expoe o MESMO console de comandos por BLE, no formato Nordic UART
       Service (NUS): funciona com apps de "serial bluetooth" (Serial
-      Bluetooth Terminal, nRF Connect...). Exige pareamento com bonding,
-      Secure Connections e passkey (MITM); a caracteristica de escrita so
-      aceita link cifrado e autenticado.
+      Bluetooth Terminal, nRF Connect...). SEM PIN de pareamento: a conexao
+      autentica na camada de aplicacao - a 1a linha digitada e a SENHA DO
+      ADMIN da tranca. Se o celular quiser cifrar, e Just Works (transparente).
+      Sem MITM: um sniffer BLE por perto pode ler a senha (troca DIY).
 
-config TRANCA_BLE_PASSKEY
-    int "Passkey de pareamento BLE (6 digitos)"
-    depends on TRANCA_BLE_CONSOLE
-    range 0 999999
-    default 123456
+config TRANCA_COOLDOWN_MS
+    int "Janela de guarda (cooldown) apos atividade do usuario (ms)"
+    default 5000
+    range 0 60000
     help
-      Passkey estatica exigida no pareamento (digitada no celular). TROQUE
-      este valor: e ele que impede um estranho de parear com a fechadura.
-      TODO: mover para o NVS junto com a senha do admin.
+      Depois de detectar atividade fisica no teclado, o arbitro mantem a API
+      bloqueada por esta janela apos a ULTIMA atividade, para o usuario nao
+      emendar uma nova operacao e para o ESP nao atropelar logo em seguida.
+
+config TRANCA_MATRIX_SNIFF
+    bool "Detectar atividade do usuario farejando a matriz do teclado (spike)"
+    default n
+    help
+      Liga a deteccao PREEMPTIVA de que o usuario esta digitando no teclado
+      fisico (ISR de borda na matriz). Requer a caracterizacao do waveform da
+      varredura (ferramenta sniff-cap). Desligado: o arbitro so reage ao sensor
+      (deteccao tardia). Custo: ISR frequente enquanto a FR10 varre.
+
+config TRANCA_TAMPER_IN_ENABLED
+    bool "Ler o tamper fisico (tampa do teclado, pino 2) - requer divisor de tensao"
+    default n
+    help
+      Habilita a leitura da tampa fisica do teclado (pino 2, ~3.86 V). Exige
+      hardware (divisor resistivo ou Schottky) para nao exceder 3.3 V no GPIO.
+      Quando ligado, a abertura da tampa vira evento e o melhor gatilho do
+      arbitro (usuario presente). Mantido DESLIGADO ate a solda estar pronta.
+
+config TRANCA_MQTT_AGENT
+    bool "Agente MQTT (Wi-Fi + broker): estado/eventos remotos e comandos assinados"
+    default y
+    help
+      Sobe a estacao Wi-Fi (credenciais no NVS, comando `wifi`), sincroniza a
+      hora por SNTP (necessaria ao anti-replay) e conecta ao broker MQTT com as
+      credenciais do device (NVS: `mqtt-broker`, `mqtt-cred`). Publica
+      tranca/{id}/avail|state|evt e executa comandos de tranca/{id}/set SO se a
+      assinatura HMAC (cmd_key), o timestamp (+-30 s) e o nonce (nao repetido)
+      conferirem. Sem provisao no NVS o agente fica dormente (nao trava o boot).
 
 endmenu
