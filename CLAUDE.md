@@ -344,12 +344,21 @@ confirmado em 1,3 s, abrir em 2,3 s, sem erros de console. Detalhes em
 [WEB.md](web/docs/WEB.md). Pendente no front (depende de backend/firmware):
 gestão de senhas/tempos/reset via `cfg`; códigos de recuperação.
 
-**Próximo passo:** o sistema está fechado de ponta a ponta na bancada. Em ordem
-sugerida: (1) **TLS no MQTT** (broker 8883 via Traefik + CA no ESP; hoje 1883 em
-claro na LAN de dev); (2) **canal `cfg` no firmware** (user-add/visit-add/tempos/
-reset via MQTT, assinado) para a UI ganhar a gestão de senhas; (3) validar o
-**console BLE no celular** (senha = admin); (4) Fase B (sniff) quando o teclado
-físico voltar; Fase C; (5) fase 7 web (rate-limit, backups, OTA).
+**Próximo passo:** o sistema está fechado de ponta a ponta na bancada. Ordem
+**decidida pelo Bruno (2026-09-05)** — o **TLS no MQTT fica para o FIM**, junto
+com a subida na VPS (não dá para testar antes: o certificado vem do Traefik/ACME
+num domínio real; hoje é 1883 em claro na LAN de dev, aceitável só na bancada):
+(1) **canal `cfg` no firmware** (gestão de senhas/tempos/reset pela UI —
+próximo); (2) validar o **console BLE no celular** (senha = admin); (3) Fase B
+(sniff) quando o teclado físico voltar; Fase C; (4) **VPS: TLS 8883 + CA no ESP,
+Postgres, rate-limit, backups** (fase 7 web) — tudo junto, quando for subir.
+
+> **Confidencialidade do `cfg` sem TLS:** `user-add`/`visit-add`/`admin-set`
+> levam uma senha NOVA no payload; sem TLS ela trafega em claro no broker. As
+> demais operações não precisam transmitir segredo — a senha do admin já está no
+> NVS do ESP (`tranca_abrir_admin()` é o precedente), então exclusões, tempos,
+> `travauto`, `volume`, `reset` e `selftest` usam a senha guardada e o payload
+> não carrega nada sigiloso. Decidir isso ANTES de implementar o `cfg`.
 Provisionar uma tranca: no backend `POST /devices` (devolve `device_id`,
 `mqtt_secret`, `cmd_key` uma vez) e no ESP `wifi`, `mqtt-broker`, `mqtt-cred`,
 `reboot`.

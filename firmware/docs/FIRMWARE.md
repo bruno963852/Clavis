@@ -161,8 +161,10 @@ produção o broker fica atrás do Traefik em 8883/TLS (pendente no ESP: CA).
 - [x] Feedback real pelo sensor de lingueta; console de comandos completo.
 - [x] Tempos e senha do admin no NVS; console BLE (auth por senha do admin).
 - [x] Wi‑Fi + SNTP + agente MQTT com comandos assinados (anti-replay) — e2e ok.
-- [ ] TLS no MQTT (8883 + CA no ESP).
+- [ ] Consumir `cfg/set` (senhas, tempos, reset), assinado como o `set`.
 - [ ] Validar o console BLE no celular.
-- [ ] Assinar também os comandos `cfg`.
+- [ ] TLS no MQTT (8883 + CA no ESP) — **junto com a subida na VPS**: o
+      certificado vem do Traefik/ACME num domínio real, não dá para validar na
+      bancada. O bundle de CAs já está ligado no `sdkconfig`.
 - [ ] Fase B (sniff da matriz / bloqueio preemptivo) — precisa do teclado físico.
 - [ ] Ler o buzzer (`b`) como 2º oráculo (erros/alarmes; testar `travauto`/`volume`).

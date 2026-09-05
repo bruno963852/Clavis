@@ -98,4 +98,7 @@ front-end) — ver [web/docs/WEB.md](web/docs/WEB.md); resta a fase 7
 
 > Estado (2026-09-05): a cadeia completa **browser → API → EMQX → ESP → FR10 →
 > sensor → browser** está validada na tranca real (trancar 1,3 s / abrir 2,3 s
-> medidos na UI). Próximos: TLS no MQTT, canal `cfg` no firmware, OTA.
+> medidos na UI). Próximo: **canal `cfg` no firmware**. O **TLS no MQTT ficou
+> para a subida na VPS** (decisão do Bruno): o certificado depende do
+> Traefik/ACME num domínio real, então não há como validá-lo na bancada. Até lá,
+> o broker roda em 1883 na LAN de desenvolvimento.

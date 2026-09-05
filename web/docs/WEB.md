@@ -171,8 +171,11 @@ o Traefik emite os certificados automaticamente.
    histórico atualizando ao vivo, tema claro e layout mobile. Fora do escopo por
    enquanto (sem backend/firmware): gestão de senhas/tempos/reset via `cfg` e
    códigos de recuperação/reset de senha.
-7. **Endurecimento**: rate-limit, backups do Postgres, observabilidade, OTA do
-   firmware.
+7. **Subida na VPS + endurecimento**: TLS de verdade (Traefik/ACME para web e
+   **broker 8883**, com o CA no ESP), Postgres no lugar do SQLite, rate-limit no
+   login, backups, observabilidade, OTA. **Decisão (2026-09-05): esta fase fica
+   para o fim** — o certificado depende de um domínio real, então TLS no MQTT só
+   é testável na hora de subir. Até lá o broker é 1883 em claro na LAN de dev.
 
 ### Rodar o front-end em desenvolvimento
 
