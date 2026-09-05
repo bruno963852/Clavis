@@ -159,7 +159,13 @@ o Traefik emite os certificados automaticamente.
    administradores). **Tempo real** por WebSocket (`/ws?token=`) aplicado direto
    no cache do TanStack Query (sem polling; reconexão com backoff). A ação
    abrir/trancar só aparece como concluída quando o **sensor confirma** (evento
-   `state` via WS); sem confirmação em 15 s, avisa. **Validado no browser
+   `state` via WS); sem confirmação em 15 s, avisa. A ação é um **botão único que
+   alterna**, com a direção vinda do **último `state` conhecido** (não do status),
+   para o rótulo continuar coerente quando a tranca fica offline. **Sem `state`
+   nenhum** (online, mas o sensor ainda não reportou) a UI **não infere direção**:
+   o detalhe mostra *Abrir* e *Trancar* separados com um aviso, e o card do
+   dashboard desabilita a ação e manda abrir o detalhe — é uma fechadura, um
+   toggle que adivinha poderia trancar quando se queria abrir. **Validado no browser
    (Playwright headless) contra o backend + a tranca real**: login → dashboard →
    detalhe → *Trancar* confirmado em **1,3 s** → *Abrir* em **2,3 s**, toasts e
    histórico atualizando ao vivo, tema claro e layout mobile. Fora do escopo por

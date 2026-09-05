@@ -20,14 +20,13 @@ export function DeviceCard({ device }: { device: Device }) {
   const seen = parseTs(device.last_seen_at);
   const offline = status === "offline";
 
-  const action = status === "locked" ? "unlock" : "lock";
-  const actionLabel = pending
-    ? "aguardando…"
-    : status === "locked"
-      ? "Abrir"
-      : status === "unlocked"
-        ? "Trancar"
-        : "Abrir";
+  /* Direcao pelo ULTIMO estado conhecido, nao pelo status: offline preserva o
+   * estado anterior, entao o rotulo continua coerente. Sem estado nenhum nao ha
+   * o que alternar - o botao fica desabilitado e a escolha vai para o detalhe,
+   * onde as duas acoes aparecem explicitas. */
+  const conhecido = device.state;
+  const action = conhecido === "LOCKED" ? "unlock" : "lock";
+  const actionLabel = pending ? "aguardando…" : conhecido === "LOCKED" ? "Abrir" : conhecido === "UNLOCKED" ? "Trancar" : "Sem estado";
 
   return (
     <article
@@ -71,10 +70,11 @@ export function DeviceCard({ device }: { device: Device }) {
           variant="secondary"
           size="sm"
           className="relative z-10"
-          disabled={offline || status === "unknown"}
+          disabled={offline || conhecido === null}
           loading={sending || pending !== null}
           onClick={() => run(action)}
-          aria-label={`${actionLabel} ${device.name}`}
+          aria-label={conhecido === null ? `${device.name}: estado desconhecido` : `${actionLabel} ${device.name}`}
+          title={conhecido === null ? "A tranca ainda não informou o sensor; abra o detalhe para escolher a ação" : undefined}
         >
           {actionLabel}
         </Button>

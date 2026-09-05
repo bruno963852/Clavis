@@ -7,7 +7,7 @@
  * publica em cfg/set, mas o firmware ainda nao consome; entra quando consumir.
  */
 
-import { ChevronRight, KeyRound, Lock, LockOpen, Pencil, RefreshCw, Trash, WifiOff } from "lucide-react";
+import { ChevronRight, CircleAlert, KeyRound, Lock, LockOpen, Pencil, RefreshCw, Trash, WifiOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
@@ -84,7 +84,13 @@ function DetailView({ device, events, eventsLoading, onRefresh }: ViewProps) {
         ? { icon: <LockOpen className="h-[26px] w-[26px]" />, cls: "bg-warn-subtle text-warn", title: "Porta destrancada" }
         : status === "offline"
           ? { icon: <WifiOff className="h-[26px] w-[26px]" />, cls: "bg-offline-subtle text-offline", title: "Tranca offline" }
-          : { icon: <Lock className="h-[26px] w-[26px]" />, cls: "bg-offline-subtle text-fg-muted", title: "Estado desconhecido" };
+          : /* nunca um cadeado aqui: o icone nao pode sugerir um estado que a UI nao conhece */
+            { icon: <CircleAlert className="h-[26px] w-[26px]" />, cls: "bg-offline-subtle text-fg-muted", title: "Estado desconhecido" };
+
+  /* A acao segue o ULTIMO estado conhecido (device.state), nao o status: offline
+   * mantem o estado anterior, entao o rotulo do botao desabilitado continua
+   * coerente com a porta. Sem estado nenhum, nao ha direcao a inferir. */
+  const conhecido = device.state;
 
   const doRotate = async () => {
     try {
@@ -146,25 +152,58 @@ function DetailView({ device, events, eventsLoading, onRefresh }: ViewProps) {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2.5">
-              <Button
-                icon={<LockOpen className="h-[18px] w-[18px]" />}
-                disabled={offline || status === "unlocked" || busy}
-                loading={busy && pending === "UNLOCKED"}
-                onClick={() => run("unlock")}
-              >
-                {pending === "UNLOCKED" ? "Abrindo…" : "Abrir"}
-              </Button>
-              <Button
-                variant="secondary"
-                icon={<Lock className="h-[18px] w-[18px]" />}
-                disabled={offline || status === "locked" || busy}
-                loading={busy && pending === "LOCKED"}
-                onClick={() => run("lock")}
-              >
-                {pending === "LOCKED" ? "Trancando…" : "Trancar"}
-              </Button>
-            </div>
+            {conhecido === null ? (
+              /* Sem estado, a UI NAO adivinha a direcao (e uma fechadura): oferece
+               * as duas acoes explicitamente e o sensor confirma o que aconteceu. */
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap gap-2.5">
+                  <Button
+                    variant="secondary"
+                    icon={<LockOpen className="h-[18px] w-[18px]" />}
+                    disabled={offline || busy}
+                    loading={pending === "UNLOCKED"}
+                    onClick={() => run("unlock")}
+                  >
+                    {pending === "UNLOCKED" ? "Abrindo…" : "Abrir"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    icon={<Lock className="h-[18px] w-[18px]" />}
+                    disabled={offline || busy}
+                    loading={pending === "LOCKED"}
+                    onClick={() => run("lock")}
+                  >
+                    {pending === "LOCKED" ? "Trancando…" : "Trancar"}
+                  </Button>
+                </div>
+                <p className={cx("text-xs", offline ? "text-offline" : "text-warn")}>
+                  {offline
+                    ? "A tranca nunca informou o sensor e está offline: comandos indisponíveis."
+                    : "A tranca está online mas ainda não informou o sensor. Escolha a ação; o estado real aparece assim que o sensor responder."}
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  icon={
+                    conhecido === "LOCKED" ? <LockOpen className="h-[18px] w-[18px]" /> : <Lock className="h-[18px] w-[18px]" />
+                  }
+                  disabled={offline || busy}
+                  loading={busy}
+                  onClick={() => run(conhecido === "LOCKED" ? "unlock" : "lock")}
+                  className="min-w-[140px]"
+                >
+                  {pending === "UNLOCKED"
+                    ? "Abrindo…"
+                    : pending === "LOCKED"
+                      ? "Trancando…"
+                      : conhecido === "LOCKED"
+                        ? "Abrir"
+                        : "Trancar"}
+                </Button>
+                {offline && <span className="text-xs text-offline">Tranca offline: comandos indisponíveis.</span>}
+              </div>
+            )}
             <p className="text-xs text-fg-subtle">
               Toda operação é confirmada pelo sensor da lingueta antes de aparecer como concluída. O comando vai assinado
               (anti-replay) e só é executado se a tranca validar a assinatura.
