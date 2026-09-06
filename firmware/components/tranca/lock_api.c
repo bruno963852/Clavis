@@ -520,19 +520,33 @@ bool tranca_trancar(void)                       { return enviar_e_esperar(OP_TRA
  * senha para a fila, entao g_senha_admin nao vaza para fora do componente. */
 bool tranca_abrir_admin(void)                   { return enviar_e_esperar(OP_ABRIR, g_senha_admin, 0); }
 
-void tranca_travamento_auto(bool ativar, const char *senha)
+/* As funcoes de configuracao/cadastro devolvem o resultado da SEQUENCIA (ver
+ * tranca.h): true = executou ate o fim; false = ocupada, porta nao abriu ou
+ * colisao com o usuario. NAO e confirmacao de que a senha foi gravada - a FR10
+ * nao expoe isso. Antes retornavam void; o valor sempre existiu (a task calcula
+ * o status), so era descartado. O console ignora o retorno, entao a mudanca nao
+ * quebra nada; quem usa e o agente MQTT, para responder o cfg/res. */
+bool tranca_travamento_auto(bool ativar, const char *senha)
 {
-    enviar_e_esperar(OP_TRAVAUTO, senha, ativar ? 1 : 0);
+    return enviar_e_esperar(OP_TRAVAUTO, senha, ativar ? 1 : 0);
 }
 
-void tranca_volume(int passos)            { enviar_e_esperar(OP_VOLUME, NULL, passos); }
-void tranca_set_admin(const char *nova)   { enviar_e_esperar(OP_SET_ADMIN, nova, 0); }
-void tranca_cadastrar_usuario(const char *nova)   { enviar_e_esperar(OP_CAD_USUARIO,   nova, 0); }
-void tranca_cadastrar_visitante(const char *nova) { enviar_e_esperar(OP_CAD_VISITANTE, nova, 0); }
-void tranca_apagar_usuario(int posicao)      { enviar_e_esperar(OP_APAGAR_USUARIO,   NULL, posicao); }
-void tranca_apagar_visitante(int posicao)    { enviar_e_esperar(OP_APAGAR_VISITANTE, NULL, posicao); }
-void tranca_apagar_usuarios_todos(void)      { enviar_e_esperar(OP_APAGAR_USUARIOS,   NULL, 0); }
-void tranca_apagar_visitantes_todos(void)    { enviar_e_esperar(OP_APAGAR_VISITANTES, NULL, 0); }
+/* Travamento automatico com a senha do admin registrada (ver tranca.h): a senha
+ * e copiada para a fila aqui dentro, entao g_senha_admin nao sai do componente
+ * nem precisa viajar pela rede ate o ESP. */
+bool tranca_travamento_auto_admin(bool ativar)
+{
+    return enviar_e_esperar(OP_TRAVAUTO, g_senha_admin, ativar ? 1 : 0);
+}
+
+bool tranca_volume(int passos)            { return enviar_e_esperar(OP_VOLUME, NULL, passos); }
+bool tranca_set_admin(const char *nova)   { return enviar_e_esperar(OP_SET_ADMIN, nova, 0); }
+bool tranca_cadastrar_usuario(const char *nova)   { return enviar_e_esperar(OP_CAD_USUARIO,   nova, 0); }
+bool tranca_cadastrar_visitante(const char *nova) { return enviar_e_esperar(OP_CAD_VISITANTE, nova, 0); }
+bool tranca_apagar_usuario(int posicao)      { return enviar_e_esperar(OP_APAGAR_USUARIO,   NULL, posicao); }
+bool tranca_apagar_visitante(int posicao)    { return enviar_e_esperar(OP_APAGAR_VISITANTE, NULL, posicao); }
+bool tranca_apagar_usuarios_todos(void)      { return enviar_e_esperar(OP_APAGAR_USUARIOS,   NULL, 0); }
+bool tranca_apagar_visitantes_todos(void)    { return enviar_e_esperar(OP_APAGAR_VISITANTES, NULL, 0); }
 bool tranca_reset(void)                      { return enviar_e_esperar(OP_RESET, NULL, 0); }
 
 /* ===================================================================== */

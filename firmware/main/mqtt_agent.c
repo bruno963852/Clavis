@@ -20,6 +20,7 @@
 #include "nvs_controller.h"
 #include "wifi_controller.h"
 #include "cmd_verify.h"
+#include "cfg_handler.h"
 #include "monitor_controller.h"
 #include "tranca.h"
 
@@ -36,10 +37,15 @@
 #define BASE_TOPIC  "tranca"
 #define TASK_PRIO   4      /* abaixo de tranca(10)/sensor(11); acima do monitor(3) */
 #define TASK_STACK  8192   /* cJSON + HMAC + printf                                */
-#define SET_MAX     512    /* envelope assinado ~200 B; folga                      */
+#define SET_MAX     640    /* envelope do cfg (payload ~320 B escapado) + folga    */
 #define SET_QUEUE   4
+#define RES_MAX     192    /* resposta do cfg/res                                  */
 
-typedef struct { int len; char payload[SET_MAX]; } set_msg_t;
+/* De qual topico veio a mensagem: decide quem executa (comando de porta x
+ * operacao de configuracao) e se ha resposta a publicar. */
+typedef enum { MSG_SET, MSG_CFG } msg_tipo_t;
+
+typedef struct { msg_tipo_t tipo; int len; char payload[SET_MAX]; } set_msg_t;
 
 static esp_mqtt_client_handle_t s_cli;
 static volatile bool            s_conectado;
@@ -47,7 +53,7 @@ static QueueHandle_t            s_set_q;
 
 static char     s_devid[64], s_secret[64], s_cmdkey[80], s_host[64];
 static uint16_t s_port;
-static char     t_avail[96], t_state[96], t_evt[96], t_set[96];
+static char     t_avail[96], t_state[96], t_evt[96], t_set[96], t_cfg_set[96], t_cfg_res[96];
 
 /* Tempo desde o boot (s), so para os logs. */
 static inline double up(void) { return esp_timer_get_time() / 1e6; }
@@ -90,14 +96,23 @@ static void mqtt_evt(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     esp_mqtt_event_handle_t e = data;
     switch ((esp_mqtt_event_id_t)id) {
-    case MQTT_EVENT_CONNECTED:
+    case MQTT_EVENT_CONNECTED: {
         s_conectado = true;
-        printf("[%8.3f] [mqtt] conectado a %s:%u como '%s'; assinando set...\n",
+        printf("[%8.3f] [mqtt] conectado a %s:%u como '%s'; assinando set e cfg/set...\n",
                up(), s_host, (unsigned)s_port, s_devid);
         /* `online` so e anunciado no SUBSCRIBED: ate o SUBACK a assinatura nao
-         * existe no broker e um comando publicado nesse intervalo se perderia. */
-        esp_mqtt_client_subscribe(s_cli, t_set, 1);
+         * existe no broker e um comando publicado nesse intervalo se perderia.
+         * Os dois topicos vao num UNICO SUBSCRIBE (subscribe_multiple) para
+         * continuar havendo um unico SUBACK - assim o gate do `online` segue
+         * simples, sem contar confirmacoes. */
+        const esp_mqtt_topic_t topicos[] = {
+            { .filter = t_set,     .qos = 1 },
+            { .filter = t_cfg_set, .qos = 1 },
+        };
+        esp_mqtt_client_subscribe_multiple(s_cli, topicos,
+                                           sizeof topicos / sizeof topicos[0]);
         break;
+    }
     case MQTT_EVENT_SUBSCRIBED: {
         /* assinatura de `set` confirmada pelo broker: AGORA estamos prontos para
          * receber comandos -> anuncia online (retained), estado e evento ONLINE.
@@ -116,20 +131,24 @@ static void mqtt_evt(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_conectado = false;
         printf("[%8.3f] [mqtt] desconectado do broker (o cliente reconecta sozinho)\n", up());
         break;
-    case MQTT_EVENT_DATA:
-        /* so o topico set e so mensagens inteiras (o envelope cabe num fragmento) */
-        if (e->topic_len == (int)strlen(t_set) &&
-            strncmp(e->topic, t_set, e->topic_len) == 0 &&
-            e->current_data_offset == 0 && e->data_len == e->total_data_len) {
-            printf("[%8.3f] [mqtt] set recebido (%d B)\n", up(), e->data_len);
-            set_msg_t m;
-            m.len = e->data_len < SET_MAX - 1 ? e->data_len : SET_MAX - 1;
-            memcpy(m.payload, e->data, m.len);
-            m.payload[m.len] = 0;
-            if (xQueueSend(s_set_q, &m, 0) != pdTRUE)
-                printf("[mqtt] fila de comandos cheia; comando descartado\n");
-        }
+    case MQTT_EVENT_DATA: {
+        /* so mensagens inteiras (os envelopes cabem num fragmento) */
+        if (e->current_data_offset != 0 || e->data_len != e->total_data_len) break;
+        bool eh_set = e->topic_len == (int)strlen(t_set) &&
+                      strncmp(e->topic, t_set, e->topic_len) == 0;
+        bool eh_cfg = e->topic_len == (int)strlen(t_cfg_set) &&
+                      strncmp(e->topic, t_cfg_set, e->topic_len) == 0;
+        if (!eh_set && !eh_cfg) break;
+        printf("[%8.3f] [mqtt] %s recebido (%d B)\n", up(), eh_set ? "set" : "cfg/set", e->data_len);
+        set_msg_t m;
+        m.tipo = eh_set ? MSG_SET : MSG_CFG;
+        m.len = e->data_len < SET_MAX - 1 ? e->data_len : SET_MAX - 1;
+        memcpy(m.payload, e->data, m.len);
+        m.payload[m.len] = 0;
+        if (xQueueSend(s_set_q, &m, 0) != pdTRUE)
+            printf("[mqtt] fila de comandos cheia; comando descartado\n");
         break;
+    }
     case MQTT_EVENT_ERROR:
         if (e->error_handle)
             printf("[%8.3f] [mqtt] erro: tipo=%d sock_errno=%d connack=%d\n", up(),
@@ -183,28 +202,59 @@ static void agente_task(void *arg)
     set_msg_t m;
     for (;;) {
         xQueueReceive(s_set_q, &m, portMAX_DELAY);
-        char cmd[CMD_VERIFY_CMD_MAX];
+        /* o payload do cfg e o JSON da operacao COMO STRING dentro do campo
+         * "cmd", entao o mesmo cmd_verify serve aos dois topicos - so o buffer
+         * de saida muda de tamanho (ver cmd_verify.h). */
+        char cmd[CMD_VERIFY_PAYLOAD_MAX];
+        size_t cmd_sz = (m.tipo == MSG_SET) ? CMD_VERIFY_CMD_MAX : sizeof cmd;
         const char *motivo = "";
-        char json[160];
-        if (!cmd_verify(s_devid, s_cmdkey, m.payload, (size_t)m.len, cmd, sizeof cmd, &motivo)) {
-            printf("[%8.3f] [mqtt] comando RECUSADO: %s\n", up(), motivo);
+        char json[192];
+        if (!cmd_verify(s_devid, s_cmdkey, m.payload, (size_t)m.len, cmd, cmd_sz, &motivo)) {
+            printf("[%8.3f] [mqtt] %s RECUSADO: %s\n", up(),
+                   m.tipo == MSG_SET ? "comando" : "cfg", motivo);
             snprintf(json, sizeof json,
-                     "{\"tipo\":\"COMANDO_RECUSADO\",\"origem\":\"mqtt\",\"detalhe\":\"%s\"}", motivo);
+                     "{\"tipo\":\"COMANDO_RECUSADO\",\"origem\":\"mqtt\",\"detalhe\":\"%.100s\"}", motivo);
+            enfileirar_evt(json);
+            /* o cfg tambem responde a recusa: quem mandou fica sabendo por que */
+            if (m.tipo == MSG_CFG && s_cli && s_conectado) {
+                char res[RES_MAX];
+                snprintf(res, sizeof res,
+                         "{\"op\":\"?\",\"ok\":false,\"detalhe\":\"recusado: %.100s\"}", motivo);
+                esp_mqtt_client_enqueue(s_cli, t_cfg_res, res, 0, 1, 0, true);
+            }
+            continue;
+        }
+
+        if (m.tipo == MSG_CFG) {
+            printf("[%8.3f] [mqtt] cfg verificado (HMAC+ts+nonce): %s\n", up(), cmd);
+            char res[RES_MAX];
+            bool ok = cfg_handler_executar(cmd, s_cmdkey, res, sizeof res);
+            printf("[%8.3f] [mqtt] cfg %s -> %s\n", up(), ok ? "OK" : "FALHOU", res);
+            if (s_cli && s_conectado)
+                esp_mqtt_client_enqueue(s_cli, t_cfg_res, res, 0, 1, 0, true);
+            /* No evento vai so um RESUMO: o payload do cfg tem ate
+             * CMD_VERIFY_PAYLOAD_MAX bytes (e inclui o criptograma), grande
+             * demais e ruidoso para o ring de eventos. O detalhe completo ja
+             * foi para o cfg/res, que o backend audita. */
+            snprintf(json, sizeof json,
+                     "{\"tipo\":\"COMANDO_CFG\",\"origem\":\"mqtt\",\"detalhe\":\"%s: %.100s\"}",
+                     ok ? "executado" : "falhou", res);
             enfileirar_evt(json);
             continue;
         }
+
         printf("[%8.3f] [mqtt] comando verificado (HMAC+ts+nonce): %s\n", up(), cmd);
         bool ok;
         if (strcmp(cmd, "UNLOCK") == 0)    ok = tranca_abrir_admin();
         else if (strcmp(cmd, "LOCK") == 0) ok = tranca_trancar();
         else {
             snprintf(json, sizeof json,
-                     "{\"tipo\":\"COMANDO_RECUSADO\",\"origem\":\"mqtt\",\"detalhe\":\"cmd desconhecido: %s\"}", cmd);
+                     "{\"tipo\":\"COMANDO_RECUSADO\",\"origem\":\"mqtt\",\"detalhe\":\"cmd desconhecido: %.40s\"}", cmd);
             enfileirar_evt(json);
             continue;
         }
         snprintf(json, sizeof json,
-                 "{\"tipo\":\"COMANDO_MQTT\",\"origem\":\"mqtt\",\"detalhe\":\"%s %s\"}",
+                 "{\"tipo\":\"COMANDO_MQTT\",\"origem\":\"mqtt\",\"detalhe\":\"%.40s %s\"}",
                  cmd, ok ? "CONFIRMADO" : "FALHOU");
         enfileirar_evt(json);
         /* /state retained e atualizado pelo publicador quando o sensor muda */
@@ -227,6 +277,8 @@ void mqtt_agent_start(void)
     snprintf(t_state, sizeof t_state, BASE_TOPIC "/%s/state", s_devid);
     snprintf(t_evt,   sizeof t_evt,   BASE_TOPIC "/%s/evt",   s_devid);
     snprintf(t_set,   sizeof t_set,   BASE_TOPIC "/%s/set",   s_devid);
+    snprintf(t_cfg_set, sizeof t_cfg_set, BASE_TOPIC "/%s/cfg/set", s_devid);
+    snprintf(t_cfg_res, sizeof t_cfg_res, BASE_TOPIC "/%s/cfg/res", s_devid);
 
     s_set_q = xQueueCreate(SET_QUEUE, sizeof(set_msg_t));
     assert(s_set_q != NULL);

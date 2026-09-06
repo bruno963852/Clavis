@@ -30,6 +30,36 @@ export interface CmdKeyOut {
   cmd_key: string;
 }
 
+/** Operacoes do canal de configuracao (espelham app/schemas.py e cfg_handler.c). */
+export type CfgOp =
+  | "user-add"
+  | "visit-add"
+  | "admin-set"
+  | "user-del"
+  | "visit-del"
+  | "user-del-all"
+  | "visit-del-all"
+  | "travauto"
+  | "volume"
+  | "tempo"
+  | "tempo-default"
+  | "reset";
+
+export interface CfgCommand {
+  op: CfgOp;
+  /** exatamente 6 digitos (a FR10 descarta em silencio outros tamanhos) */
+  senha?: string;
+  pos?: number;
+  ativar?: boolean;
+  passos?: number;
+  nome?: string;
+  ms?: number;
+  default?: boolean;
+}
+
+/** Quantos lugares de senha a FR10 tem, por tipo. */
+export const SLOTS = [1, 2, 3, 4] as const;
+
 export interface LockEvent {
   id: number;
   tipo: string;

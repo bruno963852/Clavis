@@ -87,11 +87,21 @@ async def process_message(session, topic: str, payload: str) -> list[dict]:
             dev.rssi = data["rssi"]
         if isinstance(data.get("fw"), str):
             dev.firmware = data["fw"]
+        if sub == "cfg/res":
+            # o firmware responde {"op","ok","detalhe"} (sem "tipo"): aqui vira
+            # um evento de auditoria legivel, com o resultado no proprio tipo
+            tipo = "CFG_OK" if data.get("ok") else "CFG_FALHOU"
+            origem = "mqtt"
+            detalhe = f"{data.get('op', '?')}: {data.get('detalhe', '')}".strip(": ")
+        else:
+            tipo = str(data.get("tipo", "?"))
+            origem = str(data.get("origem", "esp"))
+            detalhe = None if data.get("detalhe") is None else str(data.get("detalhe"))
         ev = LockEvent(
             device_pk=dev.id,
-            tipo=str(data.get("tipo", "?")),
-            origem=str(data.get("origem", "esp")),
-            detalhe=(None if data.get("detalhe") is None else str(data.get("detalhe"))),
+            tipo=tipo,
+            origem=origem,
+            detalhe=detalhe,
         )
         session.add(ev)
         await session.flush()  # atribui ev.id/ts
@@ -204,6 +214,7 @@ async def publish_set(device_id: str, payload: str) -> None:
     await _publish(f"{_base()}/{device_id}/set", payload)
 
 
-async def publish_cfg(device_id: str, payload: dict) -> None:
-    """Publica um comando de configuracao em tranca/{id}/cfg/set (JSON)."""
-    await _publish(f"{_base()}/{device_id}/cfg/set", json.dumps(payload))
+async def publish_cfg_raw(device_id: str, payload: str) -> None:
+    """Publica em tranca/{id}/cfg/set. Transporte puro: o payload ja vem pronto
+    (o envelope assinado, com a senha cifrada, montado por commands.py)."""
+    await _publish(f"{_base()}/{device_id}/cfg/set", payload)

@@ -14,6 +14,8 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { useDevice, useEvents, useRenameDevice, useRotateCmdKey } from "../api/hooks";
 import type { Device } from "../api/types";
 import { EventList } from "../components/devices/EventList";
+import { MaintenanceCard } from "../components/devices/MaintenanceCard";
+import { PasswordsCard } from "../components/devices/PasswordsCard";
 import { RemoveDeviceModal } from "../components/devices/RemoveDeviceModal";
 import { SecretsModal } from "../components/devices/SecretsModal";
 import { useLockAction } from "../components/devices/useLockAction";
@@ -210,6 +212,8 @@ function DetailView({ device, events, eventsLoading, onRefresh }: ViewProps) {
             </p>
           </Card>
 
+          <PasswordsCard pk={device.id} desabilitado={offline} />
+
           <Card
             title="Eventos"
             action={
@@ -273,11 +277,9 @@ function DetailView({ device, events, eventsLoading, onRefresh }: ViewProps) {
                 Rotacionar
               </Button>
             </div>
-            <p className="text-xs text-fg-subtle">
-              Senhas de usuários/visitantes, tempos e reset da fechadura chegam quando o firmware consumir o canal de
-              configuração.
-            </p>
           </Card>
+
+          <MaintenanceCard pk={device.id} desabilitado={offline} />
         </div>
       </div>
 

@@ -11,8 +11,13 @@ endpoints so ENVIAM o comando e registram a intencao (quem/quando).
 
 Anti-replay (fase 5): lock/unlock vao ASSINADOS (HMAC + nonce + timestamp, com a
 cmd_key da tranca) num envelope JSON; o ESP verifica antes de acionar (ver
-app/signing.py). Um broker/DB comprometido nao abre portas sozinho. O cfg ainda
-vai em claro (assinar o cfg fica para quando o firmware consumir os dois).
+app/signing.py). Um broker/DB comprometido nao abre portas sozinho.
+
+O `cfg` usa o MESMO envelope assinado e, alem disso, CIFRA a senha nova
+(user-add/visit-add/admin-set) com uma chave derivada da cmd_key: uma senha de
+usuario abre a porta, e enquanto o broker roda sem TLS ela seria legivel por
+quem esta na rede - e pelo proprio broker. As demais operacoes nao transmitem
+segredo algum: a senha do admin ja vive no NVS do ESP.
 """
 
 import json
@@ -23,8 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import mqtt
 from app.db import get_session
 from app.models import Device, LockEvent, User
+from app.schemas import CfgCommand
 from app.security import get_current_user
-from app.signing import sign_command
+from app.signing import sign_cfg, sign_command
 
 router = APIRouter(prefix="/devices", tags=["commands"])
 
@@ -86,18 +92,36 @@ async def lock(
 @router.post("/{device_pk}/cfg", status_code=status.HTTP_202_ACCEPTED)
 async def cfg(
     device_pk: int,
-    payload: dict,
+    body: CfgCommand,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    """Envia uma operacao de configuracao ASSINADA (e com a senha nova CIFRADA)
+    para `cfg/set`. Como no lock/unlock, a resposta 202 diz apenas que o comando
+    foi publicado; o resultado real chega depois em `cfg/res` e vira evento.
+
+    A senha nunca e persistida nem registrada na auditoria - so o `op` (e a
+    posicao, quando houver), para nao gravar no banco algo que abre a porta."""
     dev = await _get_or_404(session, device_pk)
-    op = str(payload.get("op", "?"))
+    if not dev.cmd_key:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tranca sem chave de comando; use POST /devices/{id}/rotate-cmd-key e reprovisione o ESP",
+        )
+    op = body.op.value
+    envelope = sign_cfg(dev.cmd_key, dev.device_id, op, body.args(), senha=body.senha)
     try:
-        await mqtt.publish_cfg(dev.device_id, payload)
+        await mqtt.publish_cfg_raw(dev.device_id, json.dumps(envelope))
     except mqtt.MqttUnavailable:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Broker MQTT indisponivel; comando nao enviado",
         )
-    await _registrar(session, dev, "COMANDO_CFG", user.username, detalhe=op)
+    detalhe = op
+    if body.pos is not None:
+        detalhe += f" pos={body.pos}"
+    if body.nome:
+        detalhe += f" {body.nome}"
+    await _registrar(session, dev, "COMANDO_CFG", user.username,
+                     detalhe=f"{detalhe} nonce={envelope['nonce']}")
     return {"status": "enviado", "op": op}

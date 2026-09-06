@@ -10,7 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { CmdKeyOut, Device, DeviceCreated, LockEvent, User } from "./types";
+import type { CfgCommand, CmdKeyOut, Device, DeviceCreated, LockEvent, User } from "./types";
 
 export const keys = {
   devices: ["devices"] as const,
@@ -90,6 +90,17 @@ export function useSendCommand(pk: number) {
       api<{ status: string; comando: string }>(`/devices/${pk}/${cmd}`, { method: "POST" }),
     // o proprio comando vira um evento de auditoria (origem dashboard), gravado
     // pela API e NAO transmitido pelo WS -> recarrega o historico
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.events(pk) }),
+  });
+}
+
+/** Envia uma operacao de configuracao. O resultado real chega depois, como
+ * evento CFG_OK/CFG_FALHOU (ver useCfgAction). */
+export function useSendCfg(pk: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CfgCommand) =>
+      api<{ status: string; op: string }>(`/devices/${pk}/cfg`, { method: "POST", json: body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.events(pk) }),
   });
 }

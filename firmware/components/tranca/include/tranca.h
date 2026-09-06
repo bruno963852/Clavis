@@ -76,20 +76,35 @@ bool tranca_trancar(void);                        /* manual 8.4 */
  * precisar conhece-la - e o que o agente MQTT usa apos verificar um UNLOCK. */
 bool tranca_abrir_admin(void);
 
+/* --- Configuracao e cadastro -------------------------------------------
+ *
+ * ATENCAO ao significado do bool destas funcoes (diferente de abrir/trancar):
+ * elas retornam true quando a SEQUENCIA foi executada ate o fim, e NAO que a
+ * tranca gravou a senha. A FR10 so da retorno observavel pelo sensor de
+ * lingueta (abrir/trancar) e pelo buzzer (que ainda nao lemos), entao nao ha
+ * oraculo para cadastro. `false` significa algo concreto: a tranca estava
+ * ocupada (usuario no teclado), a porta nao pode ser aberta para o fluxo de
+ * cadastro, ou o usuario colidiu com a injecao (operacao abortada). Quem
+ * precisar de certeza usa tranca_selftest (destrutivo) ou testa a senha. */
+
 /* --- Configuracao via teclado (senha + segurar CFG 3s) ---------------- */
-void tranca_travamento_auto(bool ativar, const char *senha);  /* manual 7.2 */
-void tranca_volume(int passos);   /* >0 aumenta, <0 diminui; manual 7.3 */
+bool tranca_travamento_auto(bool ativar, const char *senha);  /* manual 7.2 */
+/* Idem com a senha do admin JA registrada, sem o chamador conhece-la (mesmo
+ * padrao de tranca_abrir_admin). E o que o agente MQTT usa: assim a senha do
+ * admin nunca precisa trafegar pela rede para ligar/desligar o travamento. */
+bool tranca_travamento_auto_admin(bool ativar);
+bool tranca_volume(int passos);   /* >0 aumenta, <0 diminui; manual 7.3 */
 
 /* --- Cadastro de senhas (usa o botao de cadastro; PORTA ABERTA) -------- */
-void tranca_set_admin(const char *nova);            /* manual 7.1 */
-void tranca_cadastrar_usuario(const char *nova);    /* manual 7.1 */
-void tranca_cadastrar_visitante(const char *nova);  /* manual 7.1 (uso unico) */
+bool tranca_set_admin(const char *nova);            /* manual 7.1 */
+bool tranca_cadastrar_usuario(const char *nova);    /* manual 7.1 */
+bool tranca_cadastrar_visitante(const char *nova);  /* manual 7.1 (uso unico) */
 
 /* --- Exclusao de senhas (usa o botao de cadastro; PORTA ABERTA) -------- */
-void tranca_apagar_usuario(int posicao);      /* posicao 1..4; manual 7.1 */
-void tranca_apagar_visitante(int posicao);    /* posicao 1..4; manual 7.1 */
-void tranca_apagar_usuarios_todos(void);      /* manual 7.1 */
-void tranca_apagar_visitantes_todos(void);    /* manual 7.1 */
+bool tranca_apagar_usuario(int posicao);      /* posicao 1..4; manual 7.1 */
+bool tranca_apagar_visitante(int posicao);    /* posicao 1..4; manual 7.1 */
+bool tranca_apagar_usuarios_todos(void);      /* manual 7.1 */
+bool tranca_apagar_visitantes_todos(void);    /* manual 7.1 */
 
 /* --- Eventos / monitoramento ------------------------------------------ */
 /* O componente EMITE eventos das acoes locais (sensor, teclado, arbitragem) e
