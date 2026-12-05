@@ -1,5 +1,5 @@
 /*
- * tranca.h - API de controle da fechadura Intelbras FR10 via ESP32-C6.
+ * tranca.h - API de controle da fechadura Intelbras FR10 via ESP32 (hoje ESP32-S3 Super Mini).
  *
  * O componente simula, pela fiacao do conector do teclado, tudo o que um
  * usuario faria na porta: apertar teclas, "subir a tampa" do teclado (acordar)
@@ -23,8 +23,8 @@
 extern "C" {
 #endif
 
-/* Inicializa os GPIOs da matriz, do tamper (IO23), do botao de cadastro (IO22)
- * e do sensor de lingueta (IO21). Deixa a matriz passiva (entrada) e o teclado
+/* Inicializa os GPIOs da matriz, do tamper (IO13), do botao de cadastro (IO12)
+ * e do sensor de lingueta (IO11). Deixa a matriz passiva (entrada) e o teclado
  * "dormindo". Deve ser chamada uma vez antes de qualquer outra funcao. */
 void tranca_init(void);
 
@@ -50,7 +50,7 @@ void tranca_senha_admin_persistir_registrar(tranca_senha_admin_cb_t cb);
  * para autenticar sem precisar ler a senha). Retorna true se conferir. */
 bool tranca_senha_admin_confere(const char *senha);
 
-/* Le o sensor de lingueta (IO21): true = porta trancada. */
+/* Le o sensor de lingueta (IO11): true = porta trancada. */
 bool tranca_esta_trancada(void);
 
 /* Autoteste: exercita e verifica as funcoes pelo sensor de lingueta.
@@ -115,7 +115,7 @@ bool tranca_apagar_visitantes_todos(void);    /* manual 7.1 */
 typedef enum {
     TRANCA_EV_TRANCADA,               /* sensor: lingueta fechou              */
     TRANCA_EV_DESTRANCADA,            /* sensor: lingueta abriu               */
-    TRANCA_EV_BOTAO,                  /* botao de comando (IO9)               */
+    TRANCA_EV_BOTAO,                  /* botao de comando (IO1)               */
     TRANCA_EV_USUARIO_INICIO,         /* atividade fisica detectada           */
     TRANCA_EV_USUARIO_FIM,            /* fim da atividade + cooldown           */
     TRANCA_EV_TAMPA_ABERTA,           /* tamper (quando religado)              */
@@ -183,8 +183,8 @@ bool tranca_reset(void);
 typedef enum {
     TRANCA_TEMPO_KEY_PRESS = 0,   /* duracao de um toque de tecla           */
     TRANCA_TEMPO_KEY_GAP,         /* intervalo entre teclas                 */
-    TRANCA_TEMPO_WAKE_SETTLE,     /* apos acordar o teclado (tamper IO23)   */
-    TRANCA_TEMPO_CAD_PULSE,       /* pulso no botao de cadastro (IO22)      */
+    TRANCA_TEMPO_WAKE_SETTLE,     /* apos acordar o teclado (tamper IO13)   */
+    TRANCA_TEMPO_CAD_PULSE,       /* pulso no botao de cadastro (IO12)      */
     TRANCA_TEMPO_CAD_SETTLE,      /* apos o pulso de cadastro               */
     TRANCA_TEMPO_STEP_GAP,        /* intervalo entre passos logicos         */
     TRANCA_TEMPO_HOLD_CFG_3S,     /* "segurar CFG por 3 s" do manual        */
@@ -192,7 +192,7 @@ typedef enum {
     TRANCA_TEMPO_MENU_SETTLE,     /* apos escolher opcao de menu            */
     TRANCA_TEMPO_CONFIRM_TIMEOUT, /* espera pela mudanca do sensor          */
     TRANCA_TEMPO_EXCLUSAO_BEEPS,  /* bipes que confirmam a exclusao         */
-    TRANCA_TEMPO_SENSOR_DEBOUNCE, /* debounce do sensor de lingueta (IO21)  */
+    TRANCA_TEMPO_SENSOR_DEBOUNCE, /* debounce do sensor de lingueta (IO11)  */
     TRANCA_TEMPO_COUNT
 } tranca_tempo_id_t;
 

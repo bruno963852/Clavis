@@ -1,7 +1,7 @@
 /*
  * buttons_controller.h - botoes fisicos da aplicacao.
  *
- * Hoje: botao de comando do usuario (IO9, ativo em baixo), por interrupcao +
+ * Hoje: botao de comando do usuario (IO1, ativo em baixo), por interrupcao +
  * debounce em task propria; ALTERNA abrir/trancar conforme o estado REAL lido
  * do sensor de lingueta. Novos botoes da aplicacao entram aqui.
  */

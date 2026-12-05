@@ -34,8 +34,8 @@ typedef struct {
 static tempo_param_t s_tempos[TRANCA_TEMPO_COUNT] = {
     [TRANCA_TEMPO_KEY_PRESS]       = { "key_press",       "duracao de um toque de tecla",                 100,  100  },
     [TRANCA_TEMPO_KEY_GAP]         = { "key_gap",         "intervalo entre teclas",                       100,  100  },
-    [TRANCA_TEMPO_WAKE_SETTLE]     = { "wake_settle",     "apos acordar o teclado (tamper IO23)",         600,  600  },
-    [TRANCA_TEMPO_CAD_PULSE]       = { "cad_pulse",       "pulso no botao de cadastro (IO22)",            300,  300  },
+    [TRANCA_TEMPO_WAKE_SETTLE]     = { "wake_settle",     "apos acordar o teclado (tamper IO13)",         600,  600  },
+    [TRANCA_TEMPO_CAD_PULSE]       = { "cad_pulse",       "pulso no botao de cadastro (IO12)",            300,  300  },
     [TRANCA_TEMPO_CAD_SETTLE]      = { "cad_settle",      "apos o pulso de cadastro",                     500,  500  },
     [TRANCA_TEMPO_STEP_GAP]        = { "step_gap",        "intervalo entre passos logicos",               100,  100  },
     [TRANCA_TEMPO_HOLD_CFG_3S]     = { "hold_cfg_3s",     "\"segurar CFG por 3 s\" do manual",            4500, 4500 },
@@ -43,7 +43,7 @@ static tempo_param_t s_tempos[TRANCA_TEMPO_COUNT] = {
     [TRANCA_TEMPO_MENU_SETTLE]     = { "menu_settle",     "apos escolher opcao de menu, antes do hold",   400,  400  },
     [TRANCA_TEMPO_CONFIRM_TIMEOUT] = { "confirm_timeout", "espera pela confirmacao do sensor",            4000, 4000 },
     [TRANCA_TEMPO_EXCLUSAO_BEEPS]  = { "exclusao_beeps",  "bipes que confirmam a exclusao",               2500, 2500 },
-    [TRANCA_TEMPO_SENSOR_DEBOUNCE] = { "sensor_debounce", "debounce do sensor de lingueta (IO21)",        30,   30   },
+    [TRANCA_TEMPO_SENSOR_DEBOUNCE] = { "sensor_debounce", "debounce do sensor de lingueta (IO11)",        30,   30   },
 };
 
 /* Blindagem contra ids fora da faixa (chamadores externos via console/BLE). */

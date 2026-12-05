@@ -1,7 +1,8 @@
-# Tranca FR10 + ESP32-C6 — contexto do projeto
+# Tranca FR10 + ESP32-S3 — contexto do projeto
 
 Projeto DIY/educacional: controlar e configurar a **própria** fechadura Intelbras
-FR10 por um ESP32-C6 Super Mini ligado ao conector interno do teclado. A tranca
+FR10 por um ESP32-S3 Super Mini (antes ESP32-C6 Super Mini, até 2026-10-05)
+ligado ao conector interno do teclado. A tranca
 continua funcionando normalmente pelo teclado físico **e** passa a funcionar de
 forma remota/automatizada pelo ESP. Docs por submódulo: firmware em
 `firmware/docs/` ([FIRMWARE.md](firmware/docs/FIRMWARE.md),
@@ -20,16 +21,25 @@ saída e acompanha o nível da coluna — reproduz o curto da tecla física. No
 repouso tudo fica em entrada (alta impedância), então o teclado físico não é
 perturbado. `OK` = tecla ✓ (confirmar), `CFG` = tecla ⚙️ (menu).
 
-## Pinos (ESP32-C6)
+## Pinos (ESP32-S3 Super Mini — migrado do C6 em 2026-10-05)
 
-Matriz: colunas `3`→IO16, `a`→IO20, `4`→IO17; linhas `6`→IO19, `e`→IO1,
-`5`→IO18, `f`→IO2. GND = pino 1. Detalhes/tensões em [HARDWARE.md](firmware/docs/HARDWARE.md).
+Matriz: colunas `3`→IO4, `a`→IO5, `4`→IO6; linhas `6`→IO7, `e`→IO8,
+`5`→IO9, `f`→IO10. GND = pino 1. Detalhes/tensões em [HARDWARE.md](firmware/docs/HARDWARE.md).
 
 Sinais de controle:
-- **IO23** — tamper/tampa do teclado (saída): "acorda" o teclado para aceitar teclas.
-- **IO22** — botão de cadastro (saída, pulso): entra/sai do modo de cadastro. **É um TOGGLE.**
-- **IO21** — sensor de lingueta (entrada): **nível ALTO = porta trancada.** Feedback real de estado.
-- **IO9** — botão físico de comando (entrada, ativo-baixo): alterna abrir/trancar.
+- **IO13** — tamper/tampa do teclado (saída, **com divisor de tensão**: o pino 2
+  da tranca chega a 3,86 V): "acorda" o teclado para aceitar teclas.
+- **IO12** — botão de cadastro (saída, pulso, pull-down 10k): entra/sai do modo de cadastro. **É um TOGGLE.**
+- **IO11** — sensor de lingueta (entrada): **nível ALTO = porta trancada.** Feedback real de estado.
+- **IO1** — botão físico de comando (entrada, ativo-baixo): alterna abrir/trancar.
+
+Por que esses GPIOs: o S3 não tem GPIO22–25; matriz toda < 32 (a ISR de
+espelhamento usa `GPIO_IN_REG`/`GPIO_OUT_W1TS_REG` de 32 bits); nada em
+strapping (0, 3, 45, 46); 19/20 = USB nativo (console); GPIO2/3 reservados ao
+ADC1 (buzzer futuro). Alvo do IDF: `esp32s3` (toolchain Xtensa instalada por
+`install.sh esp32s3`). **As notas históricas abaixo citam os pinos do C6**
+(IO23 = tamper → hoje IO13; IO22 = cadastro → IO12; IO21 = sensor → IO11;
+IO9 = botão → IO1; UART0 era IO16/17 → hoje livre em 43/44).
 
 ## Estrutura do firmware (em `firmware/`)
 
@@ -158,8 +168,8 @@ operando → API recusa comandos); `sniff-cap [seg]` captura bordas cruas da
 matriz para caracterizar a varredura (fase B1). Console = REPL pelo
 **USB Serial JTAG** (comandos digitados no próprio monitor;
 `help` lista tudo). O console primário foi trocado de UART0 para USB Serial JTAG
-no `sdkconfig` (+ `sdkconfig.defaults`), porque o UART0 (GPIO16/17) é usado pela
-matriz. Comandos: `estado`, `abrir [senha]`, `trancar`, `abrir-sil`, `abrir-anti`,
+no `sdkconfig` (+ `sdkconfig.defaults`) — no C6 porque o UART0 (GPIO16/17)
+era usado pela matriz; no S3 o USB nativo é GPIO19/20 e o UART0 fica livre. Comandos: `estado`, `abrir [senha]`, `trancar`, `abrir-sil`, `abrir-anti`,
 `travauto <on|off> <senha>`, `volume <+N|-N>`, `admin-senha`, `admin-set`,
 `user-add`, `visit-add`, `user-del <1-4>`, `visit-del <1-4>`, `user-del-all`,
 `visit-del-all`, `selftest <senha_admin>`, `reset <senha_admin>` (estado

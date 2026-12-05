@@ -8,15 +8,24 @@
  * do FreeRTOS que notifica a task. Fora da injecao, tudo fica em ENTRADA
  * (passivo), entao o teclado fisico continua funcionando normalmente.
  *
- * Mapa (conector -> GPIO): GND=1
- *   colunas: 3->IO16   a->IO20   4->IO17
- *   linhas : 6->IO19   e->IO1    5->IO18   f->IO2
- *   tamper/tampa do teclado -> IO23   (acorda o teclado)
- *   botao de cadastro       -> IO22   (modo cadastro; tambem acende o teclado)
+ * Mapa (conector -> GPIO) na ESP32-S3 Super Mini: GND=1
+ *   colunas: 3->IO4    a->IO5    4->IO6
+ *   linhas : 6->IO7    e->IO8    5->IO9    f->IO10
+ *   tamper/tampa do teclado -> IO13   (acorda o teclado; pino 2, com divisor)
+ *   botao de cadastro       -> IO12   (modo cadastro; tambem acende o teclado)
+ * (Na ESP32-C6 anterior: colunas IO16/IO20/IO17, linhas IO19/IO1/IO18/IO2,
+ *  tamper IO23, cadastro IO22. O S3 nao tem GPIO22-25, por isso a repinagem.)
  *
- * ATENCAO ELETRICA: IO23 e IO22 sao dirigidos em 3.3 V. Use resistor serie
- * (~1k) e garanta que nao ha curto contra os niveis reais da tranca. Teste
- * SEMPRE com a porta ABERTA.
+ * Por que estes GPIOs: todos < 32 (o espelhamento por ISR usa GPIO_IN_REG /
+ * GPIO_OUT_W1TS_REG de 32 bits, sem os registradores *1 dos pinos altos);
+ * nenhum e strapping do S3 (0, 3, 45, 46); 19/20 sao o USB nativo (console);
+ * 2 e 3 ficam reservados ao ADC1 para ler o buzzer no futuro.
+ *
+ * ATENCAO ELETRICA: IO13 e IO12 sao dirigidos em 3.3 V. O pino 2 da tranca
+ * chega a 3.86 V com a tampa aberta, entao o tamper vai por divisor de tensao
+ * (o resistor de cima, ~1k, faz o papel do serie quando o ESP dirige o pino).
+ * Garanta que nao ha curto contra os niveis reais da tranca. Teste SEMPRE com
+ * a porta ABERTA.
  */
 
 #include "lock_keyboard_controller.h"
@@ -37,13 +46,13 @@
 #include "soc/gpio_reg.h"
 
 /* --- Matriz --- */
-#define G_COL3 16
-#define G_COLA 20
-#define G_COL4 17
-#define G_ROW6 19
-#define G_ROWE 1
-#define G_ROW5 18
-#define G_ROWF 2
+#define G_COL3 4
+#define G_COLA 5
+#define G_COL4 6
+#define G_ROW6 7
+#define G_ROWE 8
+#define G_ROW5 9
+#define G_ROWF 10
 
 static const int COL_GPIO[3] = { G_COL3, G_COLA, G_COL4 };
 static const int ROW_GPIO[4] = { G_ROW6, G_ROWE, G_ROW5, G_ROWF };
@@ -57,8 +66,8 @@ static const char *KEYMAP[4][3] = {
 };
 
 /* --- Pinos de controle --- */
-#define GPIO_TAMPER   23    /* tamper/tampa do teclado (saida)           */
-#define GPIO_CADASTRO 22    /* botao de cadastro (saida, pulso)          */
+#define GPIO_TAMPER   13    /* tamper/tampa do teclado (saida; divisor)  */
+#define GPIO_CADASTRO 12    /* botao de cadastro (saida, pulso)          */
 
 #define TAMPER_ABERTA   1   /* nivel para "tampa aberta" (teclado aceso) */
 #define TAMPER_FECHADA  0   /* nivel para "tampa fechada"                */

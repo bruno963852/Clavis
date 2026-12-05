@@ -1,7 +1,7 @@
 /*
  * buttons_controller.c - botoes fisicos da aplicacao.
  *
- * Botao de comando do usuario (IO9, ativo em baixo): qualquer borda acorda a
+ * Botao de comando do usuario (IO1, ativo em baixo): qualquer borda acorda a
  * task "botao" por notification; o debounce e feito em nivel de task. Um aperto
  * ALTERNA abrir/trancar conforme o estado real do sensor de lingueta. A chamada
  * a API da tranca bloqueia ate a operacao concluir (fila da task "tranca").
@@ -17,14 +17,14 @@
 #include "tranca.h"
 #include "monitor_controller.h"
 
-#define GPIO_BTN       9        /* botao de comando (ativo em baixo) */
+#define GPIO_BTN       1        /* botao de comando (ativo em baixo; era IO9 no C6) */
 #define DEBOUNCE_MS    30
 #define SENHA_ABRIR    "1234"   /* senha usada pelo demo para abrir  */
 #define BTN_TASK_PRIO  5
 
 static TaskHandle_t s_btn_task;
 
-/* ISR de qualquer borda do IO9: so acorda a task "botao" (debounce e leitura
+/* ISR de qualquer borda do IO1: so acorda a task "botao" (debounce e leitura
  * de nivel ficam em contexto de task). */
 static void IRAM_ATTR btn_isr(void *arg)
 {
@@ -58,7 +58,7 @@ static void botao_task(void *arg)
     }
 }
 
-/* Configura o IO9 (pull-up interno, ativo em baixo) e sobe a task "botao".
+/* Configura o IO1 (pull-up interno, ativo em baixo) e sobe a task "botao".
  * Requer tranca_init() antes: o servico de ISR por pino ja fica instalado. */
 void buttons_init(void)
 {

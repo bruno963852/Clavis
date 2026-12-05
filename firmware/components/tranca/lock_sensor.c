@@ -1,5 +1,5 @@
 /*
- * lock_sensor.c - sensor de lingueta da FR10 (IO21).
+ * lock_sensor.c - sensor de lingueta da FR10 (IO11).
  *
  * Nivel ALTO = porta trancada (feedback real de estado). Qualquer borda gera
  * interrupcao; a task "sensor" faz o debounce, loga a transicao e acorda a task
@@ -18,8 +18,8 @@
 #include "driver/gpio.h"
 #include "esp_timer.h"
 
-#define GPIO_SENSOR         21   /* sensor de lingueta (entrada)      */
-#define SENSOR_TRANCADA     1    /* nivel ALTO no IO21 = lingueta fechada */
+#define GPIO_SENSOR         11   /* sensor de lingueta (entrada; era IO21 no C6) */
+#define SENSOR_TRANCADA     1    /* nivel ALTO no IO11 = lingueta fechada */
 #define SENSOR_DEBOUNCE_MS  tranca_tempo_get(TRANCA_TEMPO_SENSOR_DEBOUNCE)
 #define SENSOR_TASK_PRIO    11
 
@@ -37,7 +37,7 @@ bool tranca_esta_trancada(void)
     return gpio_get_level(GPIO_SENSOR) == SENSOR_TRANCADA;
 }
 
-/* ISR de QUALQUER borda do IO21: apenas acorda a task "sensor", que faz o
+/* ISR de QUALQUER borda do IO11: apenas acorda a task "sensor", que faz o
  * debounce e decide se houve transicao real. Minima de proposito (IRAM). */
 static void IRAM_ATTR sensor_isr(void *arg)
 {
@@ -96,7 +96,7 @@ bool sensor_aguardar_estado(bool trancada, uint32_t timeout_ms)
     return tranca_esta_trancada() == trancada;
 }
 
-/* Configura o IO21 como entrada com interrupcao de borda e sobe a task
+/* Configura o IO11 como entrada com interrupcao de borda e sobe a task
  * "sensor". Idempotente (task/ISR so na 1a chamada). Requer o servico de ISR
  * por pino ja instalado (kbd_init faz isso). */
 void sensor_init(void)

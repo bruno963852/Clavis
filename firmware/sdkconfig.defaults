@@ -1,14 +1,14 @@
-# Console pelo USB Serial JTAG nativo do ESP32-C6 (REPL interativo no monitor).
-# Libera o UART0 (GPIO16/17), que usamos como colunas da matriz.
+# Console pelo USB Serial JTAG nativo (GPIO19/20 no ESP32-S3; REPL interativo
+# no monitor). Deixa o UART0 (GPIO43/44) livre.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
-# Bluetooth LE: console da tranca via NUS (host NimBLE; o C6 nao tem BT Classic)
+# Bluetooth LE: console da tranca via NUS (host NimBLE; S3 e C6 nao tem BT Classic)
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 
-# Flash de 4 MB (o C6 Super Mini tem 4 MB) + tabela de particoes propria com app
+# Flash de 4 MB (S3 Super Mini = ESP32-S3FH4R2, 4 MB; o C6 Super Mini tambem) + tabela de particoes propria com app
 # maior: Wi-Fi + MQTT + BLE nao cabem na particao de 1 MB do single-app. NVS e
 # phy_init ficam nos offsets originais (preserva o que ja esta gravado).
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

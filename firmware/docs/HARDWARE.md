@@ -92,7 +92,48 @@ A placa usada é uma **ESP32-C6 Super Mini**. O pino `5V` dela aceita entrada de
   da tranca não aguentar, alimentar o ESP por fonte própria e compartilhar só o
   GND.
 
-## Ligações ESP32-C6 Super Mini ↔ conector da tranca
+## Ligações ESP32-S3 Super Mini ↔ conector da tranca (atual, 2026-10-05)
+
+A placa foi trocada de ESP32-C6 Super Mini para **ESP32-S3 Super Mini**
+(ESP32-S3FH4R2, 4 MB de flash). O S3 não tem GPIO22–25 e a Super Mini expõe
+GPIO1–13 + 43/44 nos headers, então tudo foi repinado para GPIO1–13 (uma fileira
+só, em ordem numérica → chicote reto para o conector).
+
+| Pino tranca | Função | C6 (anterior) | S3 (atual) | Obs |
+|---|---|---|---|---|
+| `1` | GND | GND | GND | — |
+| `3` | coluna | IO16 | **IO4** | |
+| `a` | coluna | IO20 | **IO5** | |
+| `4` | coluna | IO17 | **IO6** | |
+| `6` | linha | IO19 | **IO7** | |
+| `e` | linha | IO1 | **IO8** | |
+| `5` | linha | IO18 | **IO9** | |
+| `f` | linha | IO2 | **IO10** | |
+| — | sensor de lingueta (entrada) | IO21 | **IO11** | ALTO = trancada |
+| — | botão de cadastro (saída, pulso) | IO22 | **IO12** | pull-down externo 10k |
+| `2` | tamper/tampa (saída que acorda o teclado) | IO23 | **IO13** | **divisor de tensão**: o pino 2 chega a 3,86 V com a tampa aberta. O resistor de cima (~1k) faz o papel do série quando o ESP dirige o pino; o de baixo deve manter 3,86 V × R2/(R1+R2) ≤ 3,3 V (ex.: 1k/4k7) |
+| — | botão físico de comando (entrada, ativo-baixo) | IO9 | **IO1** | pull-up interno |
+
+Critérios da escolha (não mudar sem motivo):
+- **Matriz toda em GPIO < 32**: o espelhamento por ISR usa `GPIO_IN_REG` /
+  `GPIO_OUT_W1TS_REG` (32 bits); pinos ≥ 32 exigiriam os registradores `*1`.
+- **Strapping fora (0, 3, 45, 46)**: o cadastro é simulado puxando para GND;
+  pino com pull-down no reset = "botão apertado no boot".
+- **GPIO19/20 = USB nativo** (USB Serial JTAG, o console) — nem estão no header.
+- **GPIO2/3 reservados ao ADC1** para ler o buzzer (pino `b`) no futuro; o ADC2
+  não funciona com Wi‑Fi ligado. Por isso os digitais foram para 11–13.
+- O **UART0 (43/44) fica livre** (no C6 duas colunas moravam em U0TXD/U0RXD).
+
+Alimentação: o rail `d` (5,86 V) no pino `5V` já era apertado no C6 e o S3 puxa
+mais no pico de rádio; várias S3 Super Mini trazem carregador de LiPo no
+barramento 5V (limite ~6 V). **Medir `d` com o rádio ativo**; se afundar, buck
+para 5,0 V ou fonte própria compartilhando só o GND.
+
+Build: `idf.py set-target esp32s3` (feito; `sdkconfig.defaults` já traz console
+USB Serial JTAG, flash 4 MB e `partitions.csv`). O NVS do chip novo vem vazio →
+refazer `admin-senha`, `wifi`, `mqtt-broker`, `mqtt-cred` e `reboot`.
+
+## Ligações ESP32-C6 Super Mini ↔ conector da tranca (histórico, até 2026-10-05)
 
 Mapa de fiação atual:
 
@@ -110,7 +151,6 @@ Mapa de fiação atual:
 
 Sinais de controle adicionados pelo ESP (não fazem parte da matriz):
 
-| Sinal | Função | GPIO ESP32-C6 | Obs |
 |-------|--------|---------------|-----|
 | Tamper/tampa do teclado (simulado) | Acorda/acende o teclado | IO23 | saída, dirigido em 3.3 V (resistor série ~1k). **Obrigatório para qualquer digitação** (ver Notas) |
 | Botão de cadastro (compartimento de pilhas) | Entra em modo de cadastro / acende o teclado | IO22 | saída (pulso) simula o aperto |

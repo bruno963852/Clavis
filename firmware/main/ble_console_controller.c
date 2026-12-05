@@ -5,7 +5,7 @@
  * caracteristica RX, a task "blecon" as executa com esp_console_run() (mesmo
  * registro de comandos), e a saida volta por notificacoes na caracteristica TX.
  * UUIDs do NUS para funcionar de cara com apps de serial BLE (Serial Bluetooth
- * Terminal, nRF Connect...). O ESP32-C6 nao tem Bluetooth Classic/SPP.
+ * Terminal, nRF Connect...). O ESP32-S3 (como o C6 anterior) nao tem Bluetooth Classic/SPP.
  *
  * Captura da saida: o picolibc do IDF v6 tem stdout GLOBAL (nao por task),
  * entao instalamos um "tee" via funopen() no stdout/stderr globais: tudo segue

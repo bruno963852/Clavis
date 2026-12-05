@@ -190,7 +190,7 @@ static bool op_volume(int passos)
     return true;
 }
 
-/* --- Cadastro de senhas (usa o botao de cadastro IO22; PORTA ABERTA) --- */
+/* --- Cadastro de senhas (usa o botao de cadastro IO12; PORTA ABERTA) --- */
 
 /* Garante a pre-condicao dos fluxos de cadastro/exclusao: se o sensor diz
  * trancada, abre com a senha do admin e espera a confirmacao. O sensor le a
@@ -209,7 +209,7 @@ static bool garantir_porta_aberta(void)
 /* Prefixo comum: garante porta destrancada -> acorda o teclado -> entra no
  * modo cadastro -> senha admin -> OK. Retorna false se nao conseguiu abrir
  * (senha admin errada / teclado suspenso) - o fluxo nao deve prosseguir.
- * O tamper (IO23) precisa estar levantado ANTES das teclas da matriz: o botao
+ * O tamper (IO13) precisa estar levantado ANTES das teclas da matriz: o botao
  * de cadastro nao e tecla da matriz e funciona com o teclado dormindo, mas as
  * teclas digitadas em seguida seriam ignoradas. */
 static bool cadastro_prefixo(void)
@@ -279,7 +279,7 @@ static bool op_cadastrar_visitante(const char *nova)
     return true;
 }
 
-/* --- Exclusao de senhas (usa o botao de cadastro IO22; PORTA ABERTA) --- */
+/* --- Exclusao de senhas (usa o botao de cadastro IO12; PORTA ABERTA) --- */
 
 /* Sufixo das EXCLUSOES: ao contrario do cadastro, a exclusao NAO tem ✓ final
  * (fluxogramas "apagar senhas" do manual): a individual termina no ✓ UNICO de

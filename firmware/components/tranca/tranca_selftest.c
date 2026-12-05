@@ -1,6 +1,6 @@
 /*
  * tranca_selftest.c - autoteste das funcoes da tranca usando o sensor de
- * lingueta (IO21) como oraculo.
+ * lingueta (IO11) como oraculo.
  *
  * Ideia: o sensor diz a verdade sobre trancada/destrancada, entao qualquer
  * funcao que termine mexendo na lingueta pode ser verificada. As funcoes de
